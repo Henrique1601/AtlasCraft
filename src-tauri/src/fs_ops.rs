@@ -3,7 +3,12 @@ use serde::Serialize;
 use std::fs;
 use std::io::Read;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::UNIX_EPOCH;
+use tauri::{AppHandle, Emitter, State};
+
+pub struct TransferCancelState(pub Arc<AtomicBool>);
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -136,6 +141,90 @@ pub fn create_directory(path: String) -> Result<(), String> {
 #[tauri::command]
 pub fn rename_item(from: String, to: String) -> Result<(), String> {
     fs::rename(&from, &to).map_err(|e| format!("Erro ao renomear '{}' para '{}': {}", from, to, e))
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TransferProgress {
+    pub current_file: String,
+    pub done_files: usize,
+    pub total_files: usize,
+}
+
+#[tauri::command]
+pub fn cancel_transfer(state: State<'_, TransferCancelState>) {
+    state.0.store(true, Ordering::Relaxed);
+}
+
+#[tauri::command]
+pub async fn copy_item_async(
+    app: AppHandle,
+    state: State<'_, TransferCancelState>,
+    from: String,
+    to: String,
+) -> Result<(), String> {
+    let cancel = state.0.clone();
+    cancel.store(false, Ordering::Relaxed);
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let src = Path::new(&from);
+        if src.is_file() {
+            let _ = app.emit(
+                "transfer-progress",
+                TransferProgress {
+                    current_file: src.file_name().and_then(|n| n.to_str()).unwrap_or("").to_string(),
+                    done_files: 0,
+                    total_files: 1,
+                },
+            );
+            fs::copy(src, &to).map_err(|e| format!("Erro ao copiar '{}': {}", from, e))?;
+            let _ = app.emit(
+                "transfer-progress",
+                TransferProgress {
+                    current_file: String::new(),
+                    done_files: 1,
+                    total_files: 1,
+                },
+            );
+            return Ok(());
+        }
+
+        if src.is_dir() {
+            let files: Vec<_> = walkdir::WalkDir::new(src).into_iter().flatten().collect();
+            let total_files = files.iter().filter(|e| e.file_type().is_file()).count().max(1);
+            let mut done_files = 0usize;
+            fs::create_dir_all(&to).map_err(|e| e.to_string())?;
+
+            for entry in files {
+                if cancel.load(Ordering::Relaxed) {
+                    return Err("Transferência cancelada pelo usuário".to_string());
+                }
+                let rel = entry.path().strip_prefix(src).map_err(|e| e.to_string())?;
+                let target = Path::new(&to).join(rel);
+                if entry.file_type().is_dir() {
+                    fs::create_dir_all(&target).map_err(|e| e.to_string())?;
+                } else {
+                    if let Some(p) = target.parent() {
+                        fs::create_dir_all(p).map_err(|e| e.to_string())?;
+                    }
+                    let _ = app.emit(
+                        "transfer-progress",
+                        TransferProgress {
+                            current_file: entry.file_name().to_string_lossy().to_string(),
+                            done_files,
+                            total_files,
+                        },
+                    );
+                    fs::copy(entry.path(), &target).map_err(|e| e.to_string())?;
+                    done_files += 1;
+                }
+            }
+            return Ok(());
+        }
+        Err(format!("Caminho não encontrado: {}", from))
+    })
+    .await
+    .map_err(|e| format!("Erro de thread: {}", e))?
 }
 
 #[tauri::command]

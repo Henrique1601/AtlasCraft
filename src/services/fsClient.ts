@@ -63,9 +63,30 @@ export async function createDirectory(path: string): Promise<void> {
   return invoke('create_directory', { path });
 }
 
+export interface TransferProgress {
+  currentFile: string;
+  doneFiles: number;
+  totalFiles: number;
+}
+
 export async function copyItem(from: string, to: string): Promise<void> {
   if (!isTauriRuntime()) return;
   return invoke('copy_item', { from, to });
+}
+
+export async function copyItemAsync(from: string, to: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke('copy_item_async', { from, to });
+}
+
+export async function cancelTransfer(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke('cancel_transfer');
+}
+
+export async function onTransferProgress(cb: (p: TransferProgress) => void): Promise<() => void> {
+  if (!isTauriRuntime()) return () => {};
+  return listen<TransferProgress>('transfer-progress', (event) => cb(event.payload));
 }
 
 export async function moveItem(from: string, to: string): Promise<void> {
@@ -83,9 +104,9 @@ export async function deleteItem(path: string): Promise<void> {
   return invoke('delete_item', { path });
 }
 
-export async function watchDirectory(path: string): Promise<void> {
+export async function watchDirectory(paneId: string, path: string): Promise<void> {
   if (!isTauriRuntime()) return;
-  return invoke('watch_directory', { path });
+  return invoke('watch_directory', { paneId, path });
 }
 
 export async function onFsChanged(cb: (watchedPath: string) => void): Promise<() => void> {

@@ -13,13 +13,15 @@ import {
   Star,
   Terminal,
   Trash2,
+  Undo2,
 } from 'lucide-react';
 import { FilePane } from './components/FilePane';
 import { PreviewPanel } from './components/PreviewPanel';
 import { Sidebar } from './components/Sidebar';
 import {
+  cancelTransfer,
   compressToZip,
-  copyItem,
+  copyItemAsync,
   createDirectory,
   deleteItem,
   extractArchive,
@@ -30,6 +32,7 @@ import {
   listDrives,
   moveItem,
   onFsChanged,
+  onTransferProgress,
   openInTerminal,
   openWithDefaultApp,
   readImagePreview,
@@ -38,6 +41,7 @@ import {
   renameItem,
   searchIndexed,
   watchDirectory,
+  type TransferProgress,
 } from './services/fsClient';
 import type { DriveInfo, FsEntry, PaneId, QuickAccessItem, SearchHit, SortField, TabState } from './types/fs';
 import { getParentWinPath, joinWinPath } from './utils/format';
@@ -53,6 +57,8 @@ type DialogState =
 type ToastState = { message: string; isError?: boolean } | null;
 
 type ContextMenuState = { x: number; y: number; entry: FsEntry } | null;
+
+type UndoAction = { kind: 'rename' | 'move'; from: string; to: string };
 
 function createTab(path = 'C:\\'): TabState {
   return {
@@ -94,6 +100,8 @@ export function App() {
   const [winEEnabled, setWinEEnabled] = useState(false);
   const [dialog, setDialog] = useState<DialogState>(null);
   const [contextMenu, setContextMenu] = useState<ContextMenuState>(null);
+  const [transfer, setTransfer] = useState<TransferProgress | null>(null);
+  const [undoStack, setUndoStack] = useState<UndoAction[]>([]);
 
   const [panes, setPanes] = useState<Record<PaneId, { tabs: TabState[]; activeTabId: string }>>(() => {
     const leftTab = createTab('C:\\');
@@ -185,19 +193,30 @@ export function App() {
   );
 
   useEffect(() => {
-    void watchDirectory(currentTab.path).catch(() => {});
-    let unlisten: (() => void) | undefined;
+    void watchDirectory('left', panes.left.tabs.find((t) => t.id === panes.left.activeTabId)?.path ?? 'C:\\').catch(() => {});
+    if (dualPane) {
+      void watchDirectory('right', panes.right.tabs.find((t) => t.id === panes.right.activeTabId)?.path ?? 'C:\\Users').catch(() => {});
+    }
+    let unlistenFs: (() => void) | undefined;
+    let unlistenProgress: (() => void) | undefined;
     void onFsChanged((watched) => {
-      if (watched === currentTab.path) {
-        void loadTabPath(activePane, currentTab.id, currentTab.path);
-      }
+      (['left', 'right'] as PaneId[]).forEach((pid) => {
+        const t = panes[pid].tabs.find((tab) => tab.id === panes[pid].activeTabId);
+        if (t && t.path === watched) void loadTabPath(pid, t.id, t.path);
+      });
     }).then((fn) => {
-      unlisten = fn;
+      unlistenFs = fn;
+    });
+    void onTransferProgress((p) => {
+      setTransfer(p.doneFiles >= p.totalFiles ? null : p);
+    }).then((fn) => {
+      unlistenProgress = fn;
     });
     return () => {
-      if (unlisten) unlisten();
+      if (unlistenFs) unlistenFs();
+      if (unlistenProgress) unlistenProgress();
     };
-  }, [activePane, currentTab.id, currentTab.path, loadTabPath]);
+  }, [dualPane, loadTabPath, panes]);
 
   useEffect(() => {
     if (!showPreview || !primaryEntry || primaryEntry.isDir) {
@@ -218,11 +237,13 @@ export function App() {
     if (selectedEntries.length === 0) return;
     try {
       for (const entry of selectedEntries) {
-        await copyItem(entry.path, joinWinPath(otherTab.path, entry.name));
+        await copyItemAsync(entry.path, joinWinPath(otherTab.path, entry.name));
       }
+      setTransfer(null);
       notify(`${selectedEntries.length} item(ns) copiado(s)`);
       await loadTabPath(otherPaneId, otherTab.id, otherTab.path);
     } catch (err) {
+      setTransfer(null);
       notify(String(err), true);
     }
   }, [loadTabPath, notify, otherPaneId, otherTab.id, otherTab.path, selectedEntries]);
@@ -230,9 +251,13 @@ export function App() {
   const handleMoveToOtherPane = useCallback(async () => {
     if (selectedEntries.length === 0) return;
     try {
+      const recorded: UndoAction[] = [];
       for (const entry of selectedEntries) {
-        await moveItem(entry.path, joinWinPath(otherTab.path, entry.name));
+        const dest = joinWinPath(otherTab.path, entry.name);
+        await moveItem(entry.path, dest);
+        recorded.push({ kind: 'move', from: entry.path, to: dest });
       }
+      setUndoStack((prev) => [...prev, ...recorded]);
       notify(`${selectedEntries.length} item(ns) movido(s)`);
       await refreshActive();
       await loadTabPath(otherPaneId, otherTab.id, otherTab.path);
@@ -240,6 +265,24 @@ export function App() {
       notify(String(err), true);
     }
   }, [loadTabPath, notify, otherPaneId, otherTab.id, otherTab.path, refreshActive, selectedEntries]);
+
+  const handleUndo = useCallback(async () => {
+    const last = undoStack[undoStack.length - 1];
+    if (!last) return;
+    try {
+      if (last.kind === 'rename') {
+        await renameItem(last.to, last.from);
+      } else {
+        await moveItem(last.to, last.from);
+      }
+      setUndoStack((prev) => prev.slice(0, -1));
+      notify(`Desfeito (${last.kind})`);
+      await refreshActive();
+      await loadTabPath(otherPaneId, otherTab.id, otherTab.path);
+    } catch (err) {
+      notify(String(err), true);
+    }
+  }, [loadTabPath, notify, otherPaneId, otherTab.id, otherTab.path, refreshActive, undoStack]);
 
   const navigateUp = useCallback(
     (paneId: PaneId, tab: TabState) => {
@@ -271,6 +314,11 @@ export function App() {
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA') return;
 
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        void handleUndo();
+        return;
+      }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
         e.preventDefault();
         setPanes((prev) => ({
@@ -339,6 +387,7 @@ export function App() {
     dialog,
     handleCopyToOtherPane,
     handleMoveToOtherPane,
+    handleUndo,
     loadTabPath,
     navigateUp,
     primaryEntry,
@@ -373,7 +422,9 @@ export function App() {
         notify(`Pasta criada: ${dialog.value.trim()}`);
       } else if (dialog.kind === 'rename' && dialog.value.trim()) {
         const parent = getParentWinPath(dialog.entry.path) ?? currentTab.path;
-        await renameItem(dialog.entry.path, joinWinPath(parent, dialog.value.trim()));
+        const dest = joinWinPath(parent, dialog.value.trim());
+        await renameItem(dialog.entry.path, dest);
+        setUndoStack((prev) => [...prev, { kind: 'rename', from: dialog.entry.path, to: dest }]);
         notify(`Renomeado para ${dialog.value.trim()}`);
       } else if (dialog.kind === 'delete') {
         for (const entry of dialog.entries) {
@@ -500,6 +551,9 @@ export function App() {
           <button className="ac-btn" onClick={() => void handleMoveToOtherPane()}>
             <ArrowRightLeft size={14} /> <span>Mover</span>
           </button>
+          <button className="ac-btn" onClick={() => void handleUndo()} disabled={undoStack.length === 0} title="Desfazer (Ctrl+Z)" style={{ opacity: undoStack.length === 0 ? 0.5 : 1 }}>
+            <Undo2 size={14} />
+          </button>
           <button className="ac-btn" onClick={() => void handleArchiveAction()}>
             <Archive size={14} /> <span>ZIP/Extrair</span>
           </button>
@@ -625,6 +679,16 @@ export function App() {
         <span>
           {currentTab.entries.length} itens · {selectedEntries.length} selecionado(s)
         </span>
+        {transfer && (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <span>
+              Copiando {transfer.currentFile} ({transfer.doneFiles}/{transfer.totalFiles})
+            </span>
+            <button className="ac-btn" style={{ padding: '2px 8px' }} onClick={() => void cancelTransfer()}>
+              Cancelar
+            </button>
+          </div>
+        )}
         <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
           <span style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
             <Cloud size={12} /> Nuvem: {cloudRemotes.length > 0 ? cloudRemotes.join(', ') : 'rclone não configurado'}
