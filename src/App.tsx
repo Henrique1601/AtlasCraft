@@ -158,14 +158,13 @@ export function App() {
 
     try {
       const entries = await listDirectory(targetPath);
-      const firstPath = entries[0]?.path ?? null;
       setPanes((prev) => ({
         ...prev,
         [paneId]: {
           ...prev[paneId],
           tabs: prev[paneId].tabs.map((t) =>
             t.id === tabId
-              ? { ...t, entries, loading: false, selectedPaths: firstPath ? [firstPath] : [], lastSelectedPath: firstPath }
+              ? { ...t, entries, loading: false, selectedPaths: [], lastSelectedPath: entries[0]?.path ?? null }
               : t
           ),
         },
@@ -960,6 +959,7 @@ export function App() {
               <input
                 autoFocus
                 className="ac-input"
+                placeholder={dialog.kind === 'new-folder' ? 'Nome da pasta...' : 'Novo nome...'}
                 value={dialog.value}
                 onChange={(e) => setDialog({ ...dialog, value: e.target.value })}
                 onKeyDown={(e) => {
@@ -984,20 +984,25 @@ export function App() {
 
       {showSearchModal && (
         <div className="ac-modal-backdrop" onClick={() => setShowSearchModal(false)}>
-          <div className="ac-modal" style={{ width: 520 }} onClick={(e) => e.stopPropagation()}>
-            <div style={{ display: 'flex', gap: 8 }}>
-              <input
-                autoFocus
-                className="ac-input"
-                style={{ flex: 1 }}
-                placeholder="Ir para pasta ou buscar arquivos indexados..."
-                value={searchQuery}
-                onChange={async (e) => {
-                  const q = e.target.value;
-                  setSearchQuery(q);
-                  setSearchHits(q.trim() ? await searchIndexed(q) : []);
-                }}
-              />
+          <div className="ac-modal" style={{ width: 540 }} onClick={(e) => e.stopPropagation()}>
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+              <div className="ac-input" style={{ flex: 1, display: 'flex', alignItems: 'center', gap: 8, padding: '6px 10px' }}>
+                <Search size={14} color="#8b8d94" />
+                <input
+                  autoFocus
+                  style={{ flex: 1, background: 'transparent', border: 0, outline: 'none' }}
+                  placeholder="Ir para pasta ou buscar arquivos indexados..."
+                  value={searchQuery}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') setShowSearchModal(false);
+                  }}
+                  onChange={async (e) => {
+                    const q = e.target.value;
+                    setSearchQuery(q);
+                    setSearchHits(q.trim() ? await searchIndexed(q) : []);
+                  }}
+                />
+              </div>
               <button
                 className="ac-btn"
                 onClick={async () => {
@@ -1005,7 +1010,10 @@ export function App() {
                   notify(`Indexados ${n} itens de ${currentTab.path}`);
                 }}
               >
-                Indexar Pasta Atual
+                Indexar Pasta
+              </button>
+              <button className="ac-icon-btn" onClick={() => setShowSearchModal(false)} aria-label="Fechar busca">
+                <X size={14} />
               </button>
             </div>
             <div style={{ maxHeight: 280, overflow: 'auto', display: 'flex', flexDirection: 'column', gap: 4 }}>

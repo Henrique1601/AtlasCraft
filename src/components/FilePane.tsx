@@ -229,6 +229,7 @@ export function FilePane({
         <div className="ac-table-header">
           <input
             type="checkbox"
+            className="ac-checkbox"
             checked={sortedEntries.length > 0 && tab.selectedPaths.length === sortedEntries.length}
             onChange={() => onToggleAll(tab.id)}
             aria-label="Selecionar todos"
@@ -239,10 +240,10 @@ export function FilePane({
           <button className={`ac-col-btn ${tab.sortField === 'size' ? 'ac-col-active' : ''}`} onClick={() => onSortChange(tab.id, 'size')}>
             Tamanho {renderSortIcon('size')}
           </button>
-          <button className={`ac-col-btn ${tab.sortField === 'modifiedMs' ? 'ac-col-active' : ''}`} onClick={() => onSortChange(tab.id, 'modifiedMs')}>
+          <button className={`ac-col-btn ac-col-hide-sm ${tab.sortField === 'modifiedMs' ? 'ac-col-active' : ''}`} onClick={() => onSortChange(tab.id, 'modifiedMs')}>
             Modificado em {renderSortIcon('modifiedMs')}
           </button>
-          <button className={`ac-col-btn ${tab.sortField === 'extension' ? 'ac-col-active' : ''}`} onClick={() => onSortChange(tab.id, 'extension')}>
+          <button className={`ac-col-btn ac-col-hide-sm ${tab.sortField === 'extension' ? 'ac-col-active' : ''}`} onClick={() => onSortChange(tab.id, 'extension')}>
             Tipo {renderSortIcon('extension')}
           </button>
         </div>
@@ -299,6 +300,7 @@ export function FilePane({
                 >
                   <input
                     type="checkbox"
+                    className="ac-checkbox"
                     checked={selected}
                     onChange={() => {}}
                     onClick={(e) => {
@@ -315,10 +317,10 @@ export function FilePane({
                   <span style={{ color: 'var(--text-muted)', fontSize: 12 }}>
                     {entry.isDir ? '—' : formatBytes(entry.size)}
                   </span>
-                  <span style={{ color: 'var(--text-muted)', fontSize: 12 }}>
+                  <span className="ac-col-hide-sm" style={{ color: 'var(--text-muted)', fontSize: 12 }}>
                     {formatDate(entry.modifiedMs)}
                   </span>
-                  <span style={{ color: 'var(--text-muted)', fontSize: 12 }}>
+                  <span className="ac-col-hide-sm" style={{ color: 'var(--text-muted)', fontSize: 12 }}>
                     {entry.isDir ? 'Pasta' : entry.extension ? entry.extension.toUpperCase() : 'Arquivo'}
                   </span>
                 </div>

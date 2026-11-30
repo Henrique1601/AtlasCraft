@@ -18,6 +18,10 @@ const MOCK_ENTRIES: Record<string, FsEntry[]> = {
     { name: 'Downloads', path: 'C:\\Users\\Downloads', isDir: true, size: 0, modifiedMs: Date.now() - 300000, extension: '' },
     { name: 'notes.md', path: 'C:\\Users\\notes.md', isDir: false, size: 1024, modifiedMs: Date.now() - 50000, extension: 'md' },
   ],
+  'C:\\Program Files': [
+    { name: 'WindowsApps', path: 'C:\\Program Files\\WindowsApps', isDir: true, size: 0, modifiedMs: Date.now() - 500000, extension: '' },
+    { name: 'Common Files', path: 'C:\\Program Files\\Common Files', isDir: true, size: 0, modifiedMs: Date.now() - 900000, extension: '' },
+  ],
 };
 
 export async function listDrives(): Promise<DriveInfo[]> {
