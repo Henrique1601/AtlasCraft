@@ -17,7 +17,7 @@ describe('AtlasCraft App', () => {
     });
   });
 
-  it('abre modal de Nova Pasta, Busca Global e ordena colunas', async () => {
+  it('abre modal de Nova Pasta, Busca Global e alterna Painel Duplo', async () => {
     render(<App />);
     fireEvent.click(screen.getByText('Nova Pasta'));
     expect(screen.getByText('Confirmar')).toBeTruthy();
@@ -25,5 +25,9 @@ describe('AtlasCraft App', () => {
 
     fireEvent.click(screen.getByText('Buscar'));
     expect(screen.getByPlaceholderText('Buscar arquivos indexados...')).toBeTruthy();
+
+    expect(screen.getByTestId('pane-right')).toBeTruthy();
+    fireEvent.click(screen.getByText('Painel Duplo'));
+    expect(screen.queryByTestId('pane-right')).toBeNull();
   });
 });

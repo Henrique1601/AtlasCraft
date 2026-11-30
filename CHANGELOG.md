@@ -2,6 +2,17 @@
 
 Todas as mudanças notáveis do **AtlasCraft** são documentadas neste arquivo.
 
+## [0.3.0] - 2026-11-29
+
+### Added
+- **Arquitetura Modular & Design System:** Componentes `FilePane`, `Sidebar` e `PreviewPanel` com CSS estruturado e estados de hover/foco.
+- **Sidebar & Favoritos:** Acesso rápido a `Desktop`, `Downloads`, `Documentos`, `Unidades`, `Favoritos` fixados e `Nuvem (rclone)`.
+- **Breadcrumbs (`Ctrl+L`), Colunas Ordenáveis & Multi-seleção:** Navegação por segmentos clicáveis, ordenação por Nome/Tipo/Tamanho/Modificado e seleção múltipla (`Ctrl+Click`, `Shift+Click`, `Ctrl+A`).
+- **Menu de Contexto & Toasts:** Menu de botão direito completo e notificações visuais de sucesso/erro.
+- **Transferência Async + Undo (`Ctrl+Z`):** Cópia assíncrona com progresso/cancelamento, watcher multi-painel com debounce e histórico de desfazer.
+- **Nuvem `rclone` Navegável & Bulk Rename:** Navegação e cópia em remotes `rclone` + renomeação em lote.
+- **System Tray & `--win-e-helper`:** Ícone na bandeja do Windows com menu rápido e suporte à flag `--win-e-helper`.
+
 ## [0.2.0] - 2026-11-29
 
 ### Added
