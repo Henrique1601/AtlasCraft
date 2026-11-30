@@ -23,8 +23,8 @@ const MOCK_ENTRIES: Record<string, FsEntry[]> = {
 export async function listDrives(): Promise<DriveInfo[]> {
   if (!isTauriRuntime()) {
     return [
-      { name: 'Local Disk (C:)', path: 'C:\\' },
-      { name: 'Data (D:)', path: 'D:\\' },
+      { name: 'C:\\', path: 'C:\\', freeBytes: 376 * 1024 ** 3, totalBytes: 512 * 1024 ** 3 },
+      { name: 'D:\\', path: 'D:\\', freeBytes: 171 * 1024 ** 3, totalBytes: 1024 * 1024 ** 3 },
     ];
   }
   return invoke<DriveInfo[]>('list_drives');

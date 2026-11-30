@@ -10,6 +10,8 @@ export interface FsEntry {
 export interface DriveInfo {
   name: string;
   path: string;
+  freeBytes: number;
+  totalBytes: number;
 }
 
 export interface QuickAccessItem {

@@ -2,6 +2,15 @@
 
 Todas as mudanças notáveis do **AtlasCraft** são documentadas neste arquivo.
 
+## [0.5.0] - 2026-11-29
+
+### Changed & Added
+- **Redesign Grafite Neutro (Estilo Atlas):** Nova paleta `#121316` / `#18191c` / `#222429` com destaque azul `#3b82f6`.
+- **Sidebar Recolhível & Ajustável:** Largura redimensionável por arraste, seções colapsáveis (`Locais`, `Favoritos`, `Etiquetas`, `Unidades` com barra de uso e espaço livre) e atalho `Ctrl+Alt+B`.
+- **Perfil com Dropdown:** Avatar + nome (`Hbs`) com menu de Perfis, Configurações (`Ctrl+,`), Barra 'Ir para' (`Ctrl+K`), Paleta de Comandos (`Ctrl+Shift+P`), Inspetor (`Ctrl+I`) e Sobre.
+- **Dropzone:** Área na base da sidebar para segurar arquivos enquanto navega para outra pasta.
+- **Abas Integradas & Pills Flutuantes:** Abas no topo ao lado dos controles de janela + pills flutuantes inferiores com busca rápida, contagem de pastas/arquivos e alternador Lista/Grade/Painel Duplo.
+
 ## [0.4.0] - 2026-11-29
 
 ### Added

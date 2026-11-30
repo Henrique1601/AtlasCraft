@@ -1,22 +1,19 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  Archive,
-  ArrowRightLeft,
-  Cloud,
   Columns2,
   Command,
-  Copy,
-  Edit3,
-  Eye,
+  File,
+  Folder,
   FolderPlus,
+  LayoutGrid,
+  List,
   Minus,
-  PanelLeft,
+  PanelLeftOpen,
+  Plus,
   Search,
   Square,
   Star,
   Terminal,
-  Trash2,
-  Undo2,
   X,
 } from 'lucide-react';
 import { CommandPalette, type PaletteCommand } from './components/CommandPalette';
@@ -31,7 +28,6 @@ import {
   createDirectory,
   deleteItem,
   extractArchive,
-  getDiskSpace,
   getQuickAccessPaths,
   indexDirectory,
   isCloudPath,
@@ -52,7 +48,7 @@ import {
   windowControl,
   type TransferProgress,
 } from './services/fsClient';
-import type { DiskSpaceInfo, DriveInfo, FsEntry, PaneId, QuickAccessItem, SearchHit, SortField, TabState } from './types/fs';
+import type { DriveInfo, FsEntry, PaneId, QuickAccessItem, SearchHit, SortField, TabState } from './types/fs';
 import { formatBytes, getParentWinPath, joinWinPath } from './utils/format';
 
 const IMAGE_EXTENSIONS = new Set(['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'svg']);
@@ -62,6 +58,8 @@ type DialogState =
   | { kind: 'rename'; entry: FsEntry; value: string }
   | { kind: 'bulk-rename'; entries: FsEntry[]; prefix: string }
   | { kind: 'delete'; entries: FsEntry[] }
+  | { kind: 'settings' }
+  | { kind: 'about' }
   | null;
 
 type ToastState = { message: string; isError?: boolean } | null;
@@ -96,9 +94,16 @@ export function App() {
       return [];
     }
   });
+  const [profileName, setProfileName] = useState<string>(
+    () => localStorage.getItem('atlascraft:profile') || 'Hbs'
+  );
+  const [profiles] = useState<string[]>(['Hbs', 'Trabalho', 'Pessoal']);
+  const [sidebarWidth, setSidebarWidth] = useState<number>(
+    () => Number(localStorage.getItem('atlascraft:sidebarWidth')) || 230
+  );
   const [showSidebar, setShowSidebar] = useState(true);
-  const [dualPane, setDualPane] = useState(true);
-  const [showPreview, setShowPreview] = useState(true);
+  const [dualPane, setDualPane] = useState(false);
+  const [showPreview, setShowPreview] = useState(false);
   const [activePane, setActivePane] = useState<PaneId>('left');
   const [editingAddress, setEditingAddress] = useState(false);
   const [previewText, setPreviewText] = useState('');
@@ -114,7 +119,7 @@ export function App() {
   const [contextMenu, setContextMenu] = useState<ContextMenuState>(null);
   const [transfer, setTransfer] = useState<TransferProgress | null>(null);
   const [undoStack, setUndoStack] = useState<UndoAction[]>([]);
-  const [diskSpace, setDiskSpace] = useState<DiskSpaceInfo | null>(null);
+  const [dropzoneItems, setDropzoneItems] = useState<string[]>([]);
 
   const [panes, setPanes] = useState<Record<PaneId, { tabs: TabState[]; activeTabId: string }>>(() => {
     const savedLeft = localStorage.getItem('atlascraft:leftPath') || 'C:\\';
@@ -198,6 +203,9 @@ export function App() {
   const primaryEntry =
     currentTab.entries.find((e) => e.path === currentTab.lastSelectedPath) ?? selectedEntries[0] ?? null;
 
+  const folderCount = currentTab.entries.filter((e) => e.isDir).length;
+  const fileCount = currentTab.entries.length - folderCount;
+
   const refreshActive = useCallback(
     () => loadTabPath(activePane, currentTab.id, currentTab.path, false),
     [activePane, currentTab.id, currentTab.path, loadTabPath]
@@ -231,12 +239,6 @@ export function App() {
       if (unlistenProgress) unlistenProgress();
     };
   }, [dualPane, loadTabPath, panes]);
-
-  useEffect(() => {
-    if (!isCloudPath(currentTab.path)) {
-      getDiskSpace(currentTab.path).then(setDiskSpace).catch(() => setDiskSpace(null));
-    }
-  }, [currentTab.path]);
 
   useEffect(() => {
     if (!showPreview || !primaryEntry || primaryEntry.isDir) {
@@ -360,14 +362,29 @@ export function App() {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+      if ((e.ctrlKey || e.metaKey) && e.altKey && e.key.toLowerCase() === 'b') {
+        e.preventDefault();
+        setShowSidebar((v) => !v);
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'p') {
         e.preventDefault();
         setShowPalette((v) => !v);
         return;
       }
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'p') {
+      if ((e.ctrlKey || e.metaKey) && (e.key.toLowerCase() === 'k' || e.key.toLowerCase() === 'p')) {
         e.preventDefault();
         setShowSearchModal((v) => !v);
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'i') {
+        e.preventDefault();
+        setShowPreview((v) => !v);
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key === ',') {
+        e.preventDefault();
+        setDialog({ kind: 'settings' });
         return;
       }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'l') {
@@ -603,15 +620,16 @@ export function App() {
   const paletteCommands: PaletteCommand[] = useMemo(
     () => [
       { id: 'new-folder', label: 'Nova Pasta', run: () => setDialog({ kind: 'new-folder', value: '' }) },
-      { id: 'search', label: 'Busca Indexada Global', shortcut: 'Ctrl+P', run: () => setShowSearchModal(true) },
+      { id: 'search', label: "Abrir Barra 'Ir para' / Busca", shortcut: 'Ctrl+K', run: () => setShowSearchModal(true) },
+      { id: 'sidebar', label: 'Recolher / Expandir Sidebar', shortcut: 'Ctrl+Alt+B', run: () => setShowSidebar((v) => !v) },
       { id: 'dual', label: 'Alternar Painel Duplo', run: () => setDualPane((v) => !v) },
-      { id: 'sidebar', label: 'Alternar Sidebar', run: () => setShowSidebar((v) => !v) },
-      { id: 'preview', label: 'Alternar Preview', run: () => setShowPreview((v) => !v) },
+      { id: 'preview', label: 'Alternar Inspetor / Visualizador', shortcut: 'Ctrl+I', run: () => setShowPreview((v) => !v) },
       { id: 'view', label: 'Alternar Lista / Grade', run: () => toggleViewMode(activePane, currentTab.id) },
       { id: 'copy', label: 'Copiar para Outro Painel', shortcut: 'F5', run: () => void handleCopyToOtherPane() },
       { id: 'move', label: 'Mover para Outro Painel', shortcut: 'F6', run: () => void handleMoveToOtherPane() },
       { id: 'zip', label: 'Compactar / Extrair', run: () => void handleArchiveAction() },
       { id: 'term', label: 'Abrir Terminal na Pasta Atual', run: () => void openInTerminal(currentTab.path) },
+      { id: 'settings', label: 'Configurações', shortcut: 'Ctrl+,', run: () => setDialog({ kind: 'settings' }) },
       { id: 'undo', label: 'Desfazer Última Ação', shortcut: 'Ctrl+Z', run: () => void handleUndo() },
     ],
     [activePane, currentTab.id, currentTab.path, handleArchiveAction, handleCopyToOtherPane, handleMoveToOtherPane, handleUndo]
@@ -619,63 +637,82 @@ export function App() {
 
   return (
     <div className="atlascraft-root">
-      <header className="ac-titlebar" data-tauri-drag-region>
-        <div className="ac-toolbar-group" data-tauri-drag-region>
-          <img src="/icon.svg" alt="AtlasCraft" width={20} height={20} />
-          <strong style={{ fontSize: 13 }}>AtlasCraft</strong>
-          <button className={`ac-btn ${showSidebar ? 'ac-btn-active' : ''}`} onClick={() => setShowSidebar((v) => !v)} title="Acesso Rápido">
-            <PanelLeft size={14} />
-          </button>
-          <button className={`ac-btn ${favorites.includes(currentTab.path) ? 'ac-btn-active' : ''}`} onClick={() => toggleFavorite(currentTab.path)} title="Fixar nos Favoritos">
-            <Star size={14} color={favorites.includes(currentTab.path) ? '#fbbf24' : 'currentColor'} />
-          </button>
-        </div>
+      {showSidebar && (
+        <Sidebar
+          width={sidebarWidth}
+          onResizeWidth={(w) => {
+            setSidebarWidth(w);
+            localStorage.setItem('atlascraft:sidebarWidth', String(w));
+          }}
+          profileName={profileName}
+          profiles={profiles}
+          onSwitchProfile={(p) => {
+            setProfileName(p);
+            localStorage.setItem('atlascraft:profile', p);
+            notify(`Perfil ativo: ${p}`);
+          }}
+          activePath={currentTab.path}
+          quickAccess={quickAccess}
+          drives={drives}
+          favorites={favorites}
+          cloudRemotes={cloudRemotes}
+          dropzoneItems={dropzoneItems}
+          onDropToDropzone={(p) => setDropzoneItems((prev) => (prev.includes(p) ? prev : [...prev, p]))}
+          onClearDropzone={() => setDropzoneItems([])}
+          onCopyDropzoneHere={async () => {
+            for (const src of dropzoneItems) {
+              const name = src.split('\\').filter(Boolean).pop();
+              if (name) await copyItemAsync(src, joinWinPath(currentTab.path, name));
+            }
+            notify(`${dropzoneItems.length} item(ns) colado(s) da Dropzone`);
+            setDropzoneItems([]);
+            await refreshActive();
+          }}
+          onNavigate={(path) => void loadTabPath(activePane, currentTab.id, path)}
+          onCollapse={() => setShowSidebar(false)}
+          onOpenSearch={() => setShowSearchModal(true)}
+          onOpenPalette={() => setShowPalette(true)}
+          onTogglePreview={() => setShowPreview((v) => !v)}
+          onOpenSettings={() => setDialog({ kind: 'settings' })}
+          onOpenAbout={() => setDialog({ kind: 'about' })}
+        />
+      )}
 
-        <div className="ac-toolbar-group">
-          <button className="ac-btn" onClick={() => setDialog({ kind: 'new-folder', value: '' })} title="Nova Pasta" aria-label="Nova Pasta">
-            <FolderPlus size={14} />
-          </button>
-          <button
-            className="ac-btn"
-            aria-label="Renomear"
-            title="Renomear (F2)"
-            onClick={() => {
-              if (selectedEntries.length > 1) setDialog({ kind: 'bulk-rename', entries: selectedEntries, prefix: 'item_' });
-              else if (primaryEntry) setDialog({ kind: 'rename', entry: primaryEntry, value: primaryEntry.name });
-            }}
-          >
-            <Edit3 size={14} />
-          </button>
-          <button className="ac-btn" onClick={() => void handleCopyToOtherPane()} title="Copiar (F5)" aria-label="Copiar">
-            <Copy size={14} />
-          </button>
-          <button className="ac-btn" onClick={() => void handleMoveToOtherPane()} title="Mover (F6)" aria-label="Mover">
-            <ArrowRightLeft size={14} />
-          </button>
-          <button className="ac-btn" onClick={() => void handleArchiveAction()} title="Compactar / Extrair" aria-label="ZIP/Extrair">
-            <Archive size={14} />
-          </button>
-          <button className="ac-btn" onClick={() => selectedEntries.length > 0 && setDialog({ kind: 'delete', entries: selectedEntries })} title="Enviar para Lixeira (Del)" aria-label="Lixeira">
-            <Trash2 size={14} />
-          </button>
-          <button className="ac-btn" onClick={() => void handleUndo()} disabled={undoStack.length === 0} title="Desfazer (Ctrl+Z)" style={{ opacity: undoStack.length === 0 ? 0.45 : 1 }}>
-            <Undo2 size={14} />
-          </button>
-          <button className="ac-btn" onClick={() => void openInTerminal(currentTab.path)} title="Abrir Terminal">
-            <Terminal size={14} />
-          </button>
-          <button className="ac-btn" onClick={() => setShowSearchModal(true)} title="Buscar (Ctrl+P)" aria-label="Buscar">
-            <Search size={14} />
-          </button>
-          <button className="ac-btn" onClick={() => setShowPalette(true)} title="Command Palette (Ctrl+K)" aria-label="Comandos">
-            <Command size={14} />
-          </button>
-          <button className={`ac-btn ${dualPane ? 'ac-btn-active' : ''}`} onClick={() => setDualPane((v) => !v)} title="Painel Duplo" aria-label="Painel Duplo">
-            <Columns2 size={14} />
-          </button>
-          <button className={`ac-btn ${showPreview ? 'ac-btn-active' : ''}`} onClick={() => setShowPreview((v) => !v)} title="Preview" aria-label="Preview">
-            <Eye size={14} />
-          </button>
+      <div className="ac-workspace">
+        <header className="ac-topbar" data-tauri-drag-region>
+          {!showSidebar && (
+            <button className="ac-icon-btn" onClick={() => setShowSidebar(true)} title="Expandir Sidebar (Ctrl+Alt+B)" aria-label="Expandir Sidebar" style={{ marginRight: 6 }}>
+              <PanelLeftOpen size={14} />
+            </button>
+          )}
+          <div className="ac-tabs" data-tauri-drag-region>
+            {currentPane.tabs.map((t) => (
+              <div
+                key={t.id}
+                className={`ac-tab ${t.id === currentTab.id ? 'ac-tab-active' : ''}`}
+                onClick={() => setPanes((p) => ({ ...p, [activePane]: { ...p[activePane], activeTabId: t.id } }))}
+              >
+                <Folder size={13} color="#8b8d94" />
+                <span style={{ maxWidth: 130, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  {t.path.split('\\').filter(Boolean).pop() || t.path}
+                </span>
+                {currentPane.tabs.length > 1 && (
+                  <button
+                    aria-label="Fechar aba"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      closeTab(activePane, t.id);
+                    }}
+                  >
+                    <X size={11} />
+                  </button>
+                )}
+              </div>
+            ))}
+            <button aria-label="Nova aba" onClick={() => addTab(activePane)} className="ac-icon-btn">
+              <Plus size={14} />
+            </button>
+          </div>
 
           <div className="ac-win-controls">
             <button className="ac-win-btn" onClick={() => windowControl('minimize')} title="Minimizar" aria-label="Minimizar">
@@ -688,124 +725,145 @@ export function App() {
               <X size={13} />
             </button>
           </div>
-        </div>
-      </header>
+        </header>
 
-      <main className="ac-main">
-        {showSidebar && (
-          <Sidebar
-            quickAccess={quickAccess}
-            drives={drives}
-            favorites={favorites}
-            cloudRemotes={cloudRemotes}
-            onNavigate={(path) => void loadTabPath(activePane, currentTab.id, path)}
-          />
-        )}
-
-        {(['left', 'right'] as PaneId[]).map((pid) => {
-          if (pid === 'right' && !dualPane) return null;
-          return (
-            <FilePane
-              key={pid}
-              paneId={pid}
-              tabs={panes[pid].tabs}
-              activeTabId={panes[pid].activeTabId}
-              isActive={activePane === pid}
-              editingAddress={editingAddress}
-              onStartEditingAddress={() => {
-                setActivePane(pid);
-                setEditingAddress(true);
-              }}
-              onStopEditingAddress={() => setEditingAddress(false)}
-              onActivatePane={() => setActivePane(pid)}
-              onSelectTab={(tabId) => setPanes((p) => ({ ...p, [pid]: { ...p[pid], activeTabId: tabId } }))}
-              onAddTab={() => addTab(pid)}
-              onCloseTab={(tabId) => closeTab(pid, tabId)}
-              onNavigate={(tabId, path) => void loadTabPath(pid, tabId, path)}
-              onBack={(tab) => navigateHistory(pid, tab, -1)}
-              onForward={(tab) => navigateHistory(pid, tab, 1)}
-              onNavigateUp={(tab) => navigateUp(pid, tab)}
-              onToggleViewMode={(tabId) => toggleViewMode(pid, tabId)}
-              onFilterChange={(tabId, filter) =>
-                setPanes((p) => ({
-                  ...p,
-                  [pid]: { ...p[pid], tabs: p[pid].tabs.map((t) => (t.id === tabId ? { ...t, filter } : t)) },
-                }))
-              }
-              onSortChange={(tabId, field) => handleSortChange(pid, tabId, field)}
-              onSelectEntry={(tabId, entry, multi, range) => handleSelectEntry(pid, tabId, entry, multi, range)}
-              onOpenEntry={(tabId, entry) => {
-                if (entry.isDir) void loadTabPath(pid, tabId, entry.path);
-                else void openWithDefaultApp(entry.path);
-              }}
-              onContextMenu={(e, tabId, entry) => {
-                e.preventDefault();
-                setActivePane(pid);
-                handleSelectEntry(pid, tabId, entry, false, false);
-                setContextMenu({ x: e.clientX, y: e.clientY, entry });
-              }}
-              onDropFromOtherPane={async (sourcePath, targetDir) => {
-                const name = sourcePath.split('\\').filter(Boolean).pop();
-                if (!name) return;
-                try {
-                  await copyItemAsync(sourcePath, joinWinPath(targetDir, name));
-                  notify(`Copiado ${name}`);
-                  await loadTabPath(pid, panes[pid].activeTabId, targetDir, false);
-                } catch (err) {
-                  notify(String(err), true);
+        <main className="ac-main">
+          {(['left', 'right'] as PaneId[]).map((pid) => {
+            if (pid === 'right' && !dualPane) return null;
+            const pane = panes[pid];
+            const paneTab = pane.tabs.find((t) => t.id === pane.activeTabId) ?? pane.tabs[0];
+            return (
+              <FilePane
+                key={pid}
+                paneId={pid}
+                tab={paneTab}
+                isActive={activePane === pid}
+                editingAddress={editingAddress}
+                showPreview={showPreview}
+                onStartEditingAddress={() => {
+                  setActivePane(pid);
+                  setEditingAddress(true);
+                }}
+                onStopEditingAddress={() => setEditingAddress(false)}
+                onActivatePane={() => setActivePane(pid)}
+                onNavigate={(tabId, path) => void loadTabPath(pid, tabId, path)}
+                onBack={(tab) => navigateHistory(pid, tab, -1)}
+                onForward={(tab) => navigateHistory(pid, tab, 1)}
+                onNavigateUp={(tab) => navigateUp(pid, tab)}
+                onTogglePreview={() => setShowPreview((v) => !v)}
+                onFilterChange={(tabId, filter) =>
+                  setPanes((p) => ({
+                    ...p,
+                    [pid]: { ...p[pid], tabs: p[pid].tabs.map((t) => (t.id === tabId ? { ...t, filter } : t)) },
+                  }))
                 }
-              }}
+                onSortChange={(tabId, field) => handleSortChange(pid, tabId, field)}
+                onSelectEntry={(tabId, entry, multi, range) => handleSelectEntry(pid, tabId, entry, multi, range)}
+                onToggleAll={(tabId) =>
+                  setPanes((p) => ({
+                    ...p,
+                    [pid]: {
+                      ...p[pid],
+                      tabs: p[pid].tabs.map((t) =>
+                        t.id === tabId
+                          ? {
+                              ...t,
+                              selectedPaths:
+                                t.selectedPaths.length === t.entries.length ? [] : t.entries.map((e) => e.path),
+                            }
+                          : t
+                      ),
+                    },
+                  }))
+                }
+                onOpenEntry={(tabId, entry) => {
+                  if (entry.isDir) void loadTabPath(pid, tabId, entry.path);
+                  else void openWithDefaultApp(entry.path);
+                }}
+                onContextMenu={(e, tabId, entry) => {
+                  e.preventDefault();
+                  setActivePane(pid);
+                  handleSelectEntry(pid, tabId, entry, false, false);
+                  setContextMenu({ x: e.clientX, y: e.clientY, entry });
+                }}
+                onDropFromOtherPane={async (sourcePath, targetDir) => {
+                  const name = sourcePath.split('\\').filter(Boolean).pop();
+                  if (!name) return;
+                  try {
+                    await copyItemAsync(sourcePath, joinWinPath(targetDir, name));
+                    notify(`Copiado ${name}`);
+                    await loadTabPath(pid, panes[pid].activeTabId, targetDir, false);
+                  } catch (err) {
+                    notify(String(err), true);
+                  }
+                }}
+              />
+            );
+          })}
+
+          {showPreview && (
+            <PreviewPanel
+              selectedEntry={primaryEntry}
+              selectedCount={selectedEntries.length}
+              previewImage={previewImage}
+              previewText={previewText}
             />
-          );
-        })}
+          )}
+        </main>
 
-        {showPreview && (
-          <PreviewPanel
-            selectedEntry={primaryEntry}
-            selectedCount={selectedEntries.length}
-            previewImage={previewImage}
-            previewText={previewText}
-          />
-        )}
-      </main>
-
-      <footer className="ac-footer">
-        <span>
-          {currentTab.entries.length} itens · {selectedEntries.length} selecionado(s)
-          {selectedTotalBytes > 0 ? ` (${formatBytes(selectedTotalBytes)})` : ''}
-          {diskSpace ? ` · Livre: ${formatBytes(diskSpace.freeBytes)}` : ''}
-        </span>
-        {transfer && (
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <span>
-              Copiando {transfer.currentFile} ({transfer.doneFiles}/{transfer.totalFiles})
-            </span>
-            <button className="ac-btn" style={{ padding: '2px 8px' }} onClick={() => void cancelTransfer()}>
-              Cancelar
-            </button>
-          </div>
-        )}
-        <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
-          <span style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-            <Cloud size={12} /> Nuvem: {cloudRemotes.length > 0 ? cloudRemotes.join(', ') : 'rclone não configurado'}
-          </span>
-          <button
-            onClick={async () => {
-              try {
-                const next = !winEEnabled;
-                const msg = await registerWinEAutostart(next);
-                setWinEEnabled(next);
-                notify(msg);
-              } catch (err) {
-                notify(String(err), true);
-              }
-            }}
-            style={{ color: winEEnabled ? '#818cf8' : 'var(--text-muted)' }}
-          >
-            Win+E Helper: {winEEnabled ? 'Ativo' : 'Inativo'}
+        {/* Bottom Floating Pills */}
+        <div className="ac-floating-left">
+          <button className="ac-icon-btn" onClick={() => setShowSearchModal(true)} title="Busca Global (Ctrl+K)" aria-label="Buscar">
+            <Search size={13} />
+          </button>
+          <button className="ac-icon-btn" onClick={() => setDialog({ kind: 'new-folder', value: '' })} title="Nova Pasta" aria-label="Nova Pasta">
+            <FolderPlus size={13} />
+          </button>
+          <button className="ac-icon-btn" onClick={() => toggleFavorite(currentTab.path)} title="Fixar nos Favoritos">
+            <Star size={13} color={favorites.includes(currentTab.path) ? '#fbbf24' : 'currentColor'} />
+          </button>
+          <button className="ac-icon-btn" onClick={() => void openInTerminal(currentTab.path)} title="Abrir Terminal">
+            <Terminal size={13} />
+          </button>
+          <button className="ac-icon-btn" onClick={() => setShowPalette(true)} title="Paleta de Comandos (Ctrl+Shift+P)" aria-label="Comandos">
+            <Command size={13} />
           </button>
         </div>
-      </footer>
+
+        <div className="ac-floating-right">
+          {transfer && (
+            <span style={{ color: '#60a5fa', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+              {transfer.doneFiles}/{transfer.totalFiles}
+              <button onClick={() => void cancelTransfer()} style={{ color: '#fca5a5' }}>
+                Cancelar
+              </button>
+            </span>
+          )}
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }} title="Pastas">
+            <Folder size={12} /> {folderCount}
+          </span>
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }} title="Arquivos">
+            <File size={12} /> {fileCount}
+          </span>
+          {selectedTotalBytes > 0 && <span>· {formatBytes(selectedTotalBytes)}</span>}
+          <button
+            className="ac-icon-btn"
+            onClick={() => toggleViewMode(activePane, currentTab.id)}
+            title="Alternar Lista / Grade"
+          >
+            {currentTab.viewMode === 'list' ? <LayoutGrid size={13} /> : <List size={13} />}
+          </button>
+          <button
+            className="ac-icon-btn"
+            onClick={() => setDualPane((v) => !v)}
+            title="Alternar Painel Duplo"
+            aria-label="Painel Duplo"
+            style={{ color: dualPane ? '#60a5fa' : 'var(--text-muted)' }}
+          >
+            <Columns2 size={13} />
+          </button>
+        </div>
+      </div>
 
       {contextMenu && (
         <div className="ac-context-menu" style={{ left: contextMenu.x, top: contextMenu.y }}>
@@ -853,8 +911,36 @@ export function App() {
               {dialog.kind === 'rename' && 'Renomear Item'}
               {dialog.kind === 'bulk-rename' && `Renomear em Lote (${dialog.entries.length} itens)`}
               {dialog.kind === 'delete' && 'Enviar para Lixeira'}
+              {dialog.kind === 'settings' && 'Configurações'}
+              {dialog.kind === 'about' && 'Sobre o AtlasCraft'}
             </strong>
-            {dialog.kind === 'delete' ? (
+            {dialog.kind === 'settings' ? (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <span>Helper de atalho Win+E no startup</span>
+                  <button
+                    className="ac-btn"
+                    onClick={async () => {
+                      const next = !winEEnabled;
+                      const msg = await registerWinEAutostart(next);
+                      setWinEEnabled(next);
+                      notify(msg);
+                    }}
+                  >
+                    {winEEnabled ? 'Ativo' : 'Inativo'}
+                  </button>
+                </div>
+                <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                  Nuvem rclone: {cloudRemotes.length > 0 ? cloudRemotes.join(', ') : 'Nenhum remote configurado'}
+                </div>
+              </div>
+            ) : dialog.kind === 'about' ? (
+              <div style={{ fontSize: 12.5, color: 'var(--text-muted)', lineHeight: 1.5 }}>
+                <strong>AtlasCraft v0.5.0</strong> — Gerenciador de arquivos moderno em Tauri v2 + Rust + React.
+                <br />
+                Licença MIT · Perfil ativo: <strong>{profileName}</strong>
+              </div>
+            ) : dialog.kind === 'delete' ? (
               <div style={{ color: 'var(--text-muted)' }}>
                 Mover <strong>{dialog.entries.length} item(ns)</strong> para a Lixeira do Windows?
               </div>
@@ -884,11 +970,13 @@ export function App() {
             )}
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
               <button className="ac-btn" onClick={() => setDialog(null)}>
-                Cancelar
+                {dialog.kind === 'settings' || dialog.kind === 'about' ? 'Fechar' : 'Cancelar'}
               </button>
-              <button className="ac-btn ac-btn-primary" onClick={() => void handleDialogConfirm()}>
-                Confirmar
-              </button>
+              {dialog.kind !== 'settings' && dialog.kind !== 'about' && (
+                <button className="ac-btn ac-btn-primary" onClick={() => void handleDialogConfirm()}>
+                  Confirmar
+                </button>
+              )}
             </div>
           </div>
         </div>
@@ -902,7 +990,7 @@ export function App() {
                 autoFocus
                 className="ac-input"
                 style={{ flex: 1 }}
-                placeholder="Buscar arquivos indexados..."
+                placeholder="Ir para pasta ou buscar arquivos indexados..."
                 value={searchQuery}
                 onChange={async (e) => {
                   const q = e.target.value;

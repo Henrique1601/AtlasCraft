@@ -4,41 +4,36 @@ import {
   ArrowLeft,
   ArrowRight,
   ArrowUp,
+  Eye,
   File,
   FileCode,
   FileImage,
   FileText,
+  Filter,
   Folder,
-  LayoutGrid,
-  List,
-  Plus,
   RefreshCw,
-  Search,
-  X,
 } from 'lucide-react';
 import type { FsEntry, PaneId, SortField, TabState } from '../types/fs';
 import { formatBytes, formatDate } from '../utils/format';
 
 interface FilePaneProps {
   paneId: PaneId;
-  tabs: TabState[];
-  activeTabId: string;
+  tab: TabState;
   isActive: boolean;
   editingAddress: boolean;
+  showPreview: boolean;
   onStopEditingAddress: () => void;
   onStartEditingAddress: () => void;
   onActivatePane: () => void;
-  onSelectTab: (tabId: string) => void;
-  onAddTab: () => void;
-  onCloseTab: (tabId: string) => void;
   onNavigate: (tabId: string, path: string) => void;
   onBack: (tab: TabState) => void;
   onForward: (tab: TabState) => void;
   onNavigateUp: (tab: TabState) => void;
-  onToggleViewMode: (tabId: string) => void;
+  onTogglePreview: () => void;
   onFilterChange: (tabId: string, filter: string) => void;
   onSortChange: (tabId: string, field: SortField) => void;
   onSelectEntry: (tabId: string, entry: FsEntry, multi: boolean, range: boolean) => void;
+  onToggleAll: (tabId: string) => void;
   onOpenEntry: (tabId: string, entry: FsEntry) => void;
   onContextMenu: (e: React.MouseEvent, tabId: string, entry: FsEntry) => void;
   onDropFromOtherPane: (sourcePath: string, targetDir: string) => void;
@@ -48,44 +43,41 @@ const ROW_HEIGHT = 28;
 const VIRTUALIZE_THRESHOLD = 150;
 
 function getFileIcon(entry: FsEntry, size = 15) {
-  if (entry.isDir) return <Folder size={size} color="#818cf8" />;
+  if (entry.isDir) return <Folder size={size} color="#9ca3af" />;
   const ext = entry.extension;
   if (['png', 'jpg', 'jpeg', 'webp', 'gif', 'svg', 'bmp'].includes(ext)) return <FileImage size={size} color="#34d399" />;
   if (['ts', 'tsx', 'js', 'rs', 'py', 'json', 'toml', 'css', 'html'].includes(ext)) return <FileCode size={size} color="#fbbf24" />;
   if (['md', 'txt', 'log'].includes(ext)) return <FileText size={size} color="#60a5fa" />;
-  return <File size={size} color="#a1a1aa" />;
+  return <File size={size} color="#8b8d94" />;
 }
 
 export function FilePane({
   paneId,
-  tabs,
-  activeTabId,
+  tab,
   isActive,
   editingAddress,
+  showPreview,
   onStopEditingAddress,
   onStartEditingAddress,
   onActivatePane,
-  onSelectTab,
-  onAddTab,
-  onCloseTab,
   onNavigate,
   onBack,
   onForward,
   onNavigateUp,
-  onToggleViewMode,
+  onTogglePreview,
   onFilterChange,
   onSortChange,
   onSelectEntry,
+  onToggleAll,
   onOpenEntry,
   onContextMenu,
   onDropFromOtherPane,
 }: FilePaneProps) {
-  const tab = tabs.find((t) => t.id === activeTabId) ?? tabs[0];
   const [addressDraft, setAddressDraft] = useState(tab.path);
+  const [showInlineFilter, setShowInlineFilter] = useState(false);
   const [scrollTop, setScrollTop] = useState(0);
   const [viewportHeight, setViewportHeight] = useState(500);
   const inputRef = useRef<HTMLInputElement>(null);
-  const listRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     setAddressDraft(tab.path);
@@ -141,7 +133,7 @@ export function FilePane({
 
   return (
     <section
-      className={`ac-pane ${isActive ? 'ac-pane-active' : ''}`}
+      className="ac-pane"
       onClick={onActivatePane}
       data-testid={`pane-${paneId}`}
       onDragOver={(e) => e.preventDefault()}
@@ -151,67 +143,23 @@ export function FilePane({
         if (sourcePath) onDropFromOtherPane(sourcePath, tab.path);
       }}
     >
-      <div className="ac-tabs">
-        {tabs.map((t) => (
-          <div
-            key={t.id}
-            className={`ac-tab ${t.id === tab.id ? 'ac-tab-active' : ''}`}
-            onClick={(e) => {
-              e.stopPropagation();
-              onActivatePane();
-              onSelectTab(t.id);
-            }}
-          >
-            <Folder size={13} />
-            <span style={{ maxWidth: 140, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-              {t.path.split('\\').filter(Boolean).pop() || t.path}
-            </span>
-            {tabs.length > 1 && (
-              <button
-                aria-label="Fechar aba"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onCloseTab(t.id);
-                }}
-              >
-                <X size={12} />
-              </button>
-            )}
-          </div>
-        ))}
-        <button aria-label="Nova aba" onClick={onAddTab} style={{ padding: 4, color: 'var(--text-muted)' }}>
-          <Plus size={14} />
-        </button>
-      </div>
-
       <div className="ac-address-bar">
-        <button
-          onClick={() => onBack(tab)}
-          disabled={!canBack}
-          className="ac-btn"
-          style={{ padding: '4px 6px', opacity: canBack ? 1 : 0.4 }}
-          title="Voltar (Alt+←)"
-        >
-          <ArrowLeft size={13} />
+        <button onClick={() => onBack(tab)} disabled={!canBack} className="ac-icon-btn" style={{ opacity: canBack ? 1 : 0.35 }} title="Voltar (Alt+←)">
+          <ArrowLeft size={14} />
         </button>
-        <button
-          onClick={() => onForward(tab)}
-          disabled={!canForward}
-          className="ac-btn"
-          style={{ padding: '4px 6px', opacity: canForward ? 1 : 0.4 }}
-          title="Avançar (Alt+→)"
-        >
-          <ArrowRight size={13} />
+        <button onClick={() => onForward(tab)} disabled={!canForward} className="ac-icon-btn" style={{ opacity: canForward ? 1 : 0.35 }} title="Avançar (Alt+→)">
+          <ArrowRight size={14} />
         </button>
-        <button onClick={() => onNavigateUp(tab)} className="ac-btn" style={{ padding: '4px 7px' }} title="Subir (Backspace)">
-          ..
+        <button onClick={() => onNavigateUp(tab)} className="ac-icon-btn" title="Subir (Backspace)">
+          <ArrowUp size={14} />
         </button>
+
         {isActive && editingAddress ? (
           <input
             ref={inputRef}
             aria-label={`Caminho ${paneId}`}
             className="ac-input"
-            style={{ flex: 1 }}
+            style={{ flex: 1, borderRadius: 999 }}
             value={addressDraft}
             onChange={(e) => setAddressDraft(e.target.value)}
             onBlur={onStopEditingAddress}
@@ -249,47 +197,58 @@ export function FilePane({
             ))}
           </div>
         )}
-        <div className="ac-input" style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '3px 8px' }}>
-          <Search size={13} color="#a1a1aa" />
+
+        {showInlineFilter && (
           <input
+            autoFocus
+            className="ac-input"
+            style={{ width: 130 }}
             placeholder="Filtrar..."
             value={tab.filter}
             onChange={(e) => onFilterChange(tab.id, e.target.value)}
-            style={{ background: 'transparent', border: 0, outline: 'none', width: 85 }}
           />
-        </div>
-        <button
-          onClick={() => onToggleViewMode(tab.id)}
-          className="ac-btn"
-          style={{ padding: '4px 6px' }}
-          title={tab.viewMode === 'list' ? 'Mudar para Grade' : 'Mudar para Lista'}
-        >
-          {tab.viewMode === 'list' ? <LayoutGrid size={13} /> : <List size={13} />}
+        )}
+        <button className="ac-icon-btn" onClick={() => setShowInlineFilter((v) => !v)} title="Filtrar pasta">
+          <Filter size={14} />
         </button>
-        <button onClick={() => onNavigate(tab.id, tab.path)} title="Atualizar" style={{ padding: 4 }}>
+        <button className="ac-icon-btn" onClick={() => onNavigate(tab.id, tab.path)} title="Atualizar">
           <RefreshCw size={14} />
+        </button>
+        <button
+          className="ac-icon-btn"
+          onClick={onTogglePreview}
+          title="Alternar Inspetor / Preview (Ctrl+I)"
+          aria-label="Preview"
+          style={{ color: showPreview ? '#60a5fa' : 'var(--text-muted)' }}
+        >
+          <Eye size={14} />
         </button>
       </div>
 
       {tab.viewMode === 'list' && (
         <div className="ac-table-header">
-          <button className="ac-col-btn" onClick={() => onSortChange(tab.id, 'name')}>
+          <input
+            type="checkbox"
+            checked={sortedEntries.length > 0 && tab.selectedPaths.length === sortedEntries.length}
+            onChange={() => onToggleAll(tab.id)}
+            aria-label="Selecionar todos"
+          />
+          <button className={`ac-col-btn ${tab.sortField === 'name' ? 'ac-col-active' : ''}`} onClick={() => onSortChange(tab.id, 'name')}>
             Nome {renderSortIcon('name')}
           </button>
-          <button className="ac-col-btn" onClick={() => onSortChange(tab.id, 'extension')}>
-            Tipo {renderSortIcon('extension')}
-          </button>
-          <button className="ac-col-btn" style={{ justifyContent: 'flex-end' }} onClick={() => onSortChange(tab.id, 'size')}>
+          <button className={`ac-col-btn ${tab.sortField === 'size' ? 'ac-col-active' : ''}`} onClick={() => onSortChange(tab.id, 'size')}>
             Tamanho {renderSortIcon('size')}
           </button>
-          <button className="ac-col-btn" style={{ justifyContent: 'flex-end' }} onClick={() => onSortChange(tab.id, 'modifiedMs')}>
-            Modificado {renderSortIcon('modifiedMs')}
+          <button className={`ac-col-btn ${tab.sortField === 'modifiedMs' ? 'ac-col-active' : ''}`} onClick={() => onSortChange(tab.id, 'modifiedMs')}>
+            Modificado em {renderSortIcon('modifiedMs')}
+          </button>
+          <button className={`ac-col-btn ${tab.sortField === 'extension' ? 'ac-col-active' : ''}`} onClick={() => onSortChange(tab.id, 'extension')}>
+            Tipo {renderSortIcon('extension')}
           </button>
         </div>
       )}
 
       <div
-        ref={listRef}
         className="ac-list"
         onScroll={(e) => {
           setScrollTop(e.currentTarget.scrollTop);
@@ -338,20 +297,29 @@ export function FilePane({
                   onDoubleClick={() => onOpenEntry(tab.id, entry)}
                   onContextMenu={(e) => onContextMenu(e, tab.id, entry)}
                 >
+                  <input
+                    type="checkbox"
+                    checked={selected}
+                    onChange={() => {}}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onSelectEntry(tab.id, entry, true, false);
+                    }}
+                  />
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
                     {getFileIcon(entry)}
                     <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                       {entry.name}
                     </span>
                   </div>
-                  <span style={{ color: 'var(--text-muted)', fontSize: 11 }}>
-                    {entry.isDir ? 'Pasta' : entry.extension || '—'}
-                  </span>
-                  <span style={{ textAlign: 'right', color: 'var(--text-muted)', fontSize: 12 }}>
+                  <span style={{ color: 'var(--text-muted)', fontSize: 12 }}>
                     {entry.isDir ? '—' : formatBytes(entry.size)}
                   </span>
-                  <span style={{ textAlign: 'right', color: 'var(--text-muted)', fontSize: 11 }}>
+                  <span style={{ color: 'var(--text-muted)', fontSize: 12 }}>
                     {formatDate(entry.modifiedMs)}
+                  </span>
+                  <span style={{ color: 'var(--text-muted)', fontSize: 12 }}>
+                    {entry.isDir ? 'Pasta' : entry.extension ? entry.extension.toUpperCase() : 'Arquivo'}
                   </span>
                 </div>
               );

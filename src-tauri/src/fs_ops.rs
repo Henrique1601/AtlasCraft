@@ -22,9 +22,12 @@ pub struct FsEntry {
 }
 
 #[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct DriveInfo {
     pub name: String,
     pub path: String,
+    pub free_bytes: u64,
+    pub total_bytes: u64,
 }
 
 #[derive(Debug, Serialize)]
@@ -85,13 +88,15 @@ pub fn get_quick_access_paths() -> Vec<QuickAccessItem> {
         return Vec::new();
     };
     let candidates = [
-        ("Desktop", "Desktop"),
-        ("Downloads", "Downloads"),
+        ("Área de Trabalho", "Desktop"),
         ("Documentos", "Documents"),
+        ("Downloads", "Downloads"),
         ("Imagens", "Pictures"),
+        ("Músicas", "Music"),
+        ("Vídeos", "Videos"),
     ];
     let mut items = vec![QuickAccessItem {
-        name: "Usuário".to_string(),
+        name: "Início".to_string(),
         path: home.clone(),
     }];
     for (label, folder) in candidates {
@@ -112,9 +117,15 @@ pub fn list_drives() -> Vec<DriveInfo> {
     for letter in b'A'..=b'Z' {
         let drive_path = format!("{}:\\", letter as char);
         if Path::new(&drive_path).exists() {
+            let space = get_disk_space(drive_path.clone()).unwrap_or(DiskSpaceInfo {
+                free_bytes: 0,
+                total_bytes: 0,
+            });
             drives.push(DriveInfo {
-                name: format!("({}:)", letter as char),
+                name: format!("{}:\\", letter as char),
                 path: drive_path,
+                free_bytes: space.free_bytes,
+                total_bytes: space.total_bytes,
             });
         }
     }
