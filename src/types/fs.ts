@@ -12,6 +12,11 @@ export interface DriveInfo {
   path: string;
 }
 
+export interface QuickAccessItem {
+  name: string;
+  path: string;
+}
+
 export interface SearchHit {
   name: string;
   path: string;
@@ -25,12 +30,18 @@ export interface RcloneItem {
   IsDir: boolean;
 }
 
+export type SortField = 'name' | 'extension' | 'size' | 'modifiedMs';
+export type SortDir = 'asc' | 'desc';
+
 export interface TabState {
   id: string;
   path: string;
   entries: FsEntry[];
-  selectedPath: string | null;
+  selectedPaths: string[];
+  lastSelectedPath: string | null;
   filter: string;
+  sortField: SortField;
+  sortDir: SortDir;
   loading: boolean;
   error: string | null;
 }

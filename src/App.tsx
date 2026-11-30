@@ -7,23 +7,23 @@ import {
   Copy,
   Edit3,
   Eye,
-  File,
-  Folder,
   FolderPlus,
-  HardDrive,
-  Plus,
-  RefreshCw,
+  PanelLeft,
   Search,
+  Star,
   Terminal,
   Trash2,
-  X,
 } from 'lucide-react';
+import { FilePane } from './components/FilePane';
+import { PreviewPanel } from './components/PreviewPanel';
+import { Sidebar } from './components/Sidebar';
 import {
   compressToZip,
   copyItem,
   createDirectory,
   deleteItem,
   extractArchive,
+  getQuickAccessPaths,
   indexDirectory,
   listCloudRemotes,
   listDirectory,
@@ -39,53 +39,61 @@ import {
   searchIndexed,
   watchDirectory,
 } from './services/fsClient';
-import type { DriveInfo, FsEntry, PaneId, SearchHit, TabState } from './types/fs';
+import type { DriveInfo, FsEntry, PaneId, QuickAccessItem, SearchHit, SortField, TabState } from './types/fs';
+import { getParentWinPath, joinWinPath } from './utils/format';
 
 const IMAGE_EXTENSIONS = new Set(['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'svg']);
 
 type DialogState =
   | { kind: 'new-folder'; value: string }
   | { kind: 'rename'; entry: FsEntry; value: string }
-  | { kind: 'delete'; entry: FsEntry }
+  | { kind: 'delete'; entries: FsEntry[] }
   | null;
 
-function formatBytes(bytes: number): string {
-  if (bytes === 0) return '—';
-  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
-  const i = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1);
-  return `${(bytes / 1024 ** i).toFixed(i === 0 ? 0 : 1)} ${units[i]}`;
-}
+type ToastState = { message: string; isError?: boolean } | null;
+
+type ContextMenuState = { x: number; y: number; entry: FsEntry } | null;
 
 function createTab(path = 'C:\\'): TabState {
   return {
     id: crypto.randomUUID(),
     path,
     entries: [],
-    selectedPath: null,
+    selectedPaths: [],
+    lastSelectedPath: null,
     filter: '',
+    sortField: 'name',
+    sortDir: 'asc',
     loading: true,
     error: null,
   };
 }
 
-function joinWinPath(base: string, name: string): string {
-  return base.endsWith('\\') ? `${base}${name}` : `${base}\\${name}`;
-}
-
 export function App() {
   const [drives, setDrives] = useState<DriveInfo[]>([]);
+  const [quickAccess, setQuickAccess] = useState<QuickAccessItem[]>([]);
+  const [favorites, setFavorites] = useState<string[]>(() => {
+    try {
+      return JSON.parse(localStorage.getItem('atlascraft:favorites') || '[]') as string[];
+    } catch {
+      return [];
+    }
+  });
+  const [showSidebar, setShowSidebar] = useState(true);
   const [dualPane, setDualPane] = useState(true);
   const [showPreview, setShowPreview] = useState(true);
   const [activePane, setActivePane] = useState<PaneId>('left');
-  const [previewText, setPreviewText] = useState<string>('');
-  const [previewImage, setPreviewImage] = useState<string>('');
-  const [statusMsg, setStatusMsg] = useState<string>('Pronto');
+  const [editingAddress, setEditingAddress] = useState(false);
+  const [previewText, setPreviewText] = useState('');
+  const [previewImage, setPreviewImage] = useState('');
+  const [toast, setToast] = useState<ToastState>(null);
   const [showSearchModal, setShowSearchModal] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [searchHits, setSearchHits] = useState<SearchHit[]>([]);
   const [cloudRemotes, setCloudRemotes] = useState<string[]>([]);
   const [winEEnabled, setWinEEnabled] = useState(false);
   const [dialog, setDialog] = useState<DialogState>(null);
+  const [contextMenu, setContextMenu] = useState<ContextMenuState>(null);
 
   const [panes, setPanes] = useState<Record<PaneId, { tabs: TabState[]; activeTabId: string }>>(() => {
     const leftTab = createTab('C:\\');
@@ -95,6 +103,16 @@ export function App() {
       right: { tabs: [rightTab], activeTabId: rightTab.id },
     };
   });
+
+  const notify = useCallback((message: string, isError = false) => {
+    setToast({ message, isError });
+  }, []);
+
+  useEffect(() => {
+    if (!toast) return;
+    const timer = setTimeout(() => setToast(null), 3500);
+    return () => clearTimeout(timer);
+  }, [toast]);
 
   const loadTabPath = useCallback(async (paneId: PaneId, tabId: string, targetPath: string) => {
     setPanes((prev) => ({
@@ -109,12 +127,21 @@ export function App() {
 
     try {
       const entries = await listDirectory(targetPath);
+      const firstPath = entries[0]?.path ?? null;
       setPanes((prev) => ({
         ...prev,
         [paneId]: {
           ...prev[paneId],
           tabs: prev[paneId].tabs.map((t) =>
-            t.id === tabId ? { ...t, entries, loading: false, selectedPath: entries[0]?.path ?? null } : t
+            t.id === tabId
+              ? {
+                  ...t,
+                  entries,
+                  loading: false,
+                  selectedPaths: firstPath ? [firstPath] : [],
+                  lastSelectedPath: firstPath,
+                }
+              : t
           ),
         },
       }));
@@ -133,6 +160,7 @@ export function App() {
 
   useEffect(() => {
     listDrives().then(setDrives).catch(() => setDrives([]));
+    getQuickAccessPaths().then(setQuickAccess).catch(() => setQuickAccess([]));
     listCloudRemotes().then(setCloudRemotes).catch(() => setCloudRemotes([]));
     const leftTab = panes.left.tabs[0];
     const rightTab = panes.right.tabs[0];
@@ -146,7 +174,10 @@ export function App() {
   const otherPaneId: PaneId = activePane === 'left' ? 'right' : 'left';
   const otherTab =
     panes[otherPaneId].tabs.find((t) => t.id === panes[otherPaneId].activeTabId) ?? panes[otherPaneId].tabs[0];
-  const selectedEntry = currentTab?.entries.find((e) => e.path === currentTab.selectedPath) ?? null;
+
+  const selectedEntries = currentTab.entries.filter((e) => currentTab.selectedPaths.includes(e.path));
+  const primaryEntry =
+    currentTab.entries.find((e) => e.path === currentTab.lastSelectedPath) ?? selectedEntries[0] ?? null;
 
   const refreshActive = useCallback(
     () => loadTabPath(activePane, currentTab.id, currentTab.path),
@@ -169,46 +200,60 @@ export function App() {
   }, [activePane, currentTab.id, currentTab.path, loadTabPath]);
 
   useEffect(() => {
-    if (!showPreview || !selectedEntry || selectedEntry.isDir) {
+    if (!showPreview || !primaryEntry || primaryEntry.isDir) {
       setPreviewText('');
       setPreviewImage('');
       return;
     }
-    if (IMAGE_EXTENSIONS.has(selectedEntry.extension)) {
+    if (IMAGE_EXTENSIONS.has(primaryEntry.extension)) {
       setPreviewText('');
-      readImagePreview(selectedEntry.path).then(setPreviewImage).catch(() => setPreviewImage(''));
+      readImagePreview(primaryEntry.path).then(setPreviewImage).catch(() => setPreviewImage(''));
     } else {
       setPreviewImage('');
-      readTextPreview(selectedEntry.path).then(setPreviewText).catch(() => setPreviewText(''));
+      readTextPreview(primaryEntry.path).then(setPreviewText).catch(() => setPreviewText(''));
     }
-  }, [showPreview, selectedEntry]);
+  }, [showPreview, primaryEntry]);
 
   const handleCopyToOtherPane = useCallback(async () => {
-    if (!selectedEntry) return;
-    const dest = joinWinPath(otherTab.path, selectedEntry.name);
-    await copyItem(selectedEntry.path, dest);
-    setStatusMsg(`Copiado para ${dest}`);
-    await loadTabPath(otherPaneId, otherTab.id, otherTab.path);
-  }, [loadTabPath, otherPaneId, otherTab.id, otherTab.path, selectedEntry]);
+    if (selectedEntries.length === 0) return;
+    try {
+      for (const entry of selectedEntries) {
+        await copyItem(entry.path, joinWinPath(otherTab.path, entry.name));
+      }
+      notify(`${selectedEntries.length} item(ns) copiado(s)`);
+      await loadTabPath(otherPaneId, otherTab.id, otherTab.path);
+    } catch (err) {
+      notify(String(err), true);
+    }
+  }, [loadTabPath, notify, otherPaneId, otherTab.id, otherTab.path, selectedEntries]);
 
   const handleMoveToOtherPane = useCallback(async () => {
-    if (!selectedEntry) return;
-    const dest = joinWinPath(otherTab.path, selectedEntry.name);
-    await moveItem(selectedEntry.path, dest);
-    setStatusMsg(`Movido para ${dest}`);
-    await refreshActive();
-    await loadTabPath(otherPaneId, otherTab.id, otherTab.path);
-  }, [loadTabPath, otherPaneId, otherTab.id, otherTab.path, refreshActive, selectedEntry]);
+    if (selectedEntries.length === 0) return;
+    try {
+      for (const entry of selectedEntries) {
+        await moveItem(entry.path, joinWinPath(otherTab.path, entry.name));
+      }
+      notify(`${selectedEntries.length} item(ns) movido(s)`);
+      await refreshActive();
+      await loadTabPath(otherPaneId, otherTab.id, otherTab.path);
+    } catch (err) {
+      notify(String(err), true);
+    }
+  }, [loadTabPath, notify, otherPaneId, otherTab.id, otherTab.path, refreshActive, selectedEntries]);
 
   const navigateUp = useCallback(
     (paneId: PaneId, tab: TabState) => {
-      const cleaned = tab.path.replace(/[\\/]+$/, '');
-      const idx = Math.max(cleaned.lastIndexOf('\\'), cleaned.lastIndexOf('/'));
-      if (idx <= 2) return;
-      void loadTabPath(paneId, tab.id, cleaned.slice(0, idx) || 'C:\\');
+      const parent = getParentWinPath(tab.path);
+      if (parent) void loadTabPath(paneId, tab.id, parent);
     },
     [loadTabPath]
   );
+
+  useEffect(() => {
+    const closeMenu = () => setContextMenu(null);
+    window.addEventListener('click', closeMenu);
+    return () => window.removeEventListener('click', closeMenu);
+  }, []);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -217,14 +262,33 @@ export function App() {
         setShowSearchModal((v) => !v);
         return;
       }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'l') {
+        e.preventDefault();
+        setEditingAddress(true);
+        return;
+      }
       if (dialog || showSearchModal) return;
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA') return;
 
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
+        e.preventDefault();
+        setPanes((prev) => ({
+          ...prev,
+          [activePane]: {
+            ...prev[activePane],
+            tabs: prev[activePane].tabs.map((t) =>
+              t.id === currentTab.id ? { ...t, selectedPaths: t.entries.map((item) => item.path) } : t
+            ),
+          },
+        }));
+        return;
+      }
+
       const filtered = currentTab.entries.filter((item) =>
         item.name.toLowerCase().includes(currentTab.filter.trim().toLowerCase())
       );
-      const currentIdx = filtered.findIndex((item) => item.path === currentTab.selectedPath);
+      const currentIdx = filtered.findIndex((item) => item.path === currentTab.lastSelectedPath);
 
       if (e.key === 'ArrowDown' && filtered.length > 0) {
         e.preventDefault();
@@ -234,7 +298,7 @@ export function App() {
           [activePane]: {
             ...prev[activePane],
             tabs: prev[activePane].tabs.map((t) =>
-              t.id === currentTab.id ? { ...t, selectedPath: next.path } : t
+              t.id === currentTab.id ? { ...t, selectedPaths: [next.path], lastSelectedPath: next.path } : t
             ),
           },
         }));
@@ -246,25 +310,25 @@ export function App() {
           [activePane]: {
             ...prev[activePane],
             tabs: prev[activePane].tabs.map((t) =>
-              t.id === currentTab.id ? { ...t, selectedPath: prevItem.path } : t
+              t.id === currentTab.id ? { ...t, selectedPaths: [prevItem.path], lastSelectedPath: prevItem.path } : t
             ),
           },
         }));
-      } else if (e.key === 'Enter' && selectedEntry) {
-        if (selectedEntry.isDir) void loadTabPath(activePane, currentTab.id, selectedEntry.path);
-        else void openWithDefaultApp(selectedEntry.path);
+      } else if (e.key === 'Enter' && primaryEntry) {
+        if (primaryEntry.isDir) void loadTabPath(activePane, currentTab.id, primaryEntry.path);
+        else void openWithDefaultApp(primaryEntry.path);
       } else if (e.key === 'Backspace') {
         navigateUp(activePane, currentTab);
-      } else if (e.key === 'F2' && selectedEntry) {
-        setDialog({ kind: 'rename', entry: selectedEntry, value: selectedEntry.name });
+      } else if (e.key === 'F2' && primaryEntry) {
+        setDialog({ kind: 'rename', entry: primaryEntry, value: primaryEntry.name });
       } else if (e.key === 'F5') {
         e.preventDefault();
         void handleCopyToOtherPane();
       } else if (e.key === 'F6') {
         e.preventDefault();
         void handleMoveToOtherPane();
-      } else if (e.key === 'Delete' && selectedEntry) {
-        setDialog({ kind: 'delete', entry: selectedEntry });
+      } else if (e.key === 'Delete' && selectedEntries.length > 0) {
+        setDialog({ kind: 'delete', entries: selectedEntries });
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -277,61 +341,113 @@ export function App() {
     handleMoveToOtherPane,
     loadTabPath,
     navigateUp,
-    selectedEntry,
+    primaryEntry,
+    selectedEntries,
     showSearchModal,
   ]);
 
   const handleArchiveAction = async () => {
-    if (!selectedEntry) return;
-    const lower = selectedEntry.name.toLowerCase();
-    if (lower.endsWith('.zip') || lower.endsWith('.rar') || lower.endsWith('.7z')) {
-      const dest = joinWinPath(currentTab.path, selectedEntry.name.replace(/\.[^.]+$/, ''));
-      await extractArchive(selectedEntry.path, dest);
-      setStatusMsg(`Extraído em ${dest}`);
-    } else {
-      const destZip = `${selectedEntry.path}.zip`;
-      await compressToZip(selectedEntry.path, destZip);
-      setStatusMsg(`Compactado: ${destZip}`);
+    if (!primaryEntry) return;
+    try {
+      const lower = primaryEntry.name.toLowerCase();
+      if (lower.endsWith('.zip') || lower.endsWith('.rar') || lower.endsWith('.7z')) {
+        const dest = joinWinPath(currentTab.path, primaryEntry.name.replace(/\.[^.]+$/, ''));
+        await extractArchive(primaryEntry.path, dest);
+        notify(`Extraído em ${dest}`);
+      } else {
+        const destZip = `${primaryEntry.path}.zip`;
+        await compressToZip(primaryEntry.path, destZip);
+        notify(`Compactado: ${destZip}`);
+      }
+      await refreshActive();
+    } catch (err) {
+      notify(String(err), true);
     }
-    await refreshActive();
   };
 
   const handleDialogConfirm = async () => {
     if (!dialog) return;
-    if (dialog.kind === 'new-folder' && dialog.value.trim()) {
-      await createDirectory(joinWinPath(currentTab.path, dialog.value.trim()));
-      setStatusMsg(`Pasta criada: ${dialog.value.trim()}`);
-    } else if (dialog.kind === 'rename' && dialog.value.trim()) {
-      const parent = dialog.entry.path.slice(0, dialog.entry.path.lastIndexOf('\\')) || currentTab.path;
-      const dest = joinWinPath(parent, dialog.value.trim());
-      await renameItem(dialog.entry.path, dest);
-      setStatusMsg(`Renomeado para ${dialog.value.trim()}`);
-    } else if (dialog.kind === 'delete') {
-      await deleteItem(dialog.entry.path);
-      setStatusMsg(`Enviado para Lixeira: ${dialog.entry.name}`);
+    try {
+      if (dialog.kind === 'new-folder' && dialog.value.trim()) {
+        await createDirectory(joinWinPath(currentTab.path, dialog.value.trim()));
+        notify(`Pasta criada: ${dialog.value.trim()}`);
+      } else if (dialog.kind === 'rename' && dialog.value.trim()) {
+        const parent = getParentWinPath(dialog.entry.path) ?? currentTab.path;
+        await renameItem(dialog.entry.path, joinWinPath(parent, dialog.value.trim()));
+        notify(`Renomeado para ${dialog.value.trim()}`);
+      } else if (dialog.kind === 'delete') {
+        for (const entry of dialog.entries) {
+          await deleteItem(entry.path);
+        }
+        notify(`${dialog.entries.length} item(ns) enviado(s) para Lixeira`);
+      }
+      setDialog(null);
+      await refreshActive();
+    } catch (err) {
+      notify(String(err), true);
     }
-    setDialog(null);
-    await refreshActive();
   };
 
-  const handleRunSearch = async (q: string) => {
-    setSearchQuery(q);
-    if (!q.trim()) {
-      setSearchHits([]);
-      return;
-    }
-    const hits = await searchIndexed(q);
-    setSearchHits(hits);
+  const toggleFavorite = (path: string) => {
+    setFavorites((prev) => {
+      const next = prev.includes(path) ? prev.filter((p) => p !== path) : [...prev, path];
+      localStorage.setItem('atlascraft:favorites', JSON.stringify(next));
+      return next;
+    });
+  };
+
+  const handleSelectEntry = (paneId: PaneId, tabId: string, entry: FsEntry, multi: boolean, range: boolean) => {
+    setPanes((prev) => ({
+      ...prev,
+      [paneId]: {
+        ...prev[paneId],
+        tabs: prev[paneId].tabs.map((t) => {
+          if (t.id !== tabId) return t;
+          if (range && t.lastSelectedPath) {
+            const paths = t.entries.map((e) => e.path);
+            const a = paths.indexOf(t.lastSelectedPath);
+            const b = paths.indexOf(entry.path);
+            if (a !== -1 && b !== -1) {
+              const [start, end] = a < b ? [a, b] : [b, a];
+              return { ...t, selectedPaths: paths.slice(start, end + 1), lastSelectedPath: entry.path };
+            }
+          }
+          if (multi) {
+            const exists = t.selectedPaths.includes(entry.path);
+            const next = exists
+              ? t.selectedPaths.filter((p) => p !== entry.path)
+              : [...t.selectedPaths, entry.path];
+            return { ...t, selectedPaths: next, lastSelectedPath: entry.path };
+          }
+          return { ...t, selectedPaths: [entry.path], lastSelectedPath: entry.path };
+        }),
+      },
+    }));
+  };
+
+  const handleSortChange = (paneId: PaneId, tabId: string, field: SortField) => {
+    setPanes((prev) => ({
+      ...prev,
+      [paneId]: {
+        ...prev[paneId],
+        tabs: prev[paneId].tabs.map((t) =>
+          t.id === tabId
+            ? {
+                ...t,
+                sortField: field,
+                sortDir: t.sortField === field && t.sortDir === 'asc' ? 'desc' : 'asc',
+              }
+            : t
+        ),
+      },
+    }));
   };
 
   const addTab = (paneId: PaneId) => {
     const newTab = createTab('C:\\');
     setPanes((prev) => ({
       ...prev,
-      [paneId]: {
-        tabs: [...prev[paneId].tabs, newTab],
-        activeTabId: newTab.id,
-      },
+      [paneId]: { tabs: [...prev[paneId].tabs, newTab], activeTabId: newTab.id },
     }));
     void loadTabPath(paneId, newTab.id, newTab.path);
   };
@@ -346,298 +462,183 @@ export function App() {
     });
   };
 
-  const renderPane = (paneId: PaneId) => {
-    const pane = panes[paneId];
-    const tab = pane.tabs.find((t) => t.id === pane.activeTabId) ?? pane.tabs[0];
-    const isActive = activePane === paneId;
-    const filtered = tab.entries.filter((e) =>
-      e.name.toLowerCase().includes(tab.filter.trim().toLowerCase())
-    );
-
-    return (
-      <section
-        key={paneId}
-        onClick={() => setActivePane(paneId)}
-        style={{
-          flex: 1,
-          display: 'flex',
-          flexDirection: 'column',
-          border: `1px solid ${isActive ? 'var(--border-active)' : 'var(--border-subtle)'}`,
-          borderRadius: 8,
-          background: 'var(--bg-surface)',
-          overflow: 'hidden',
-          minWidth: 0,
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '6px 8px', borderBottom: '1px solid var(--border-subtle)' }}>
-          {pane.tabs.map((t) => (
-            <div
-              key={t.id}
-              onClick={(e) => {
-                e.stopPropagation();
-                setActivePane(paneId);
-                setPanes((prev) => ({ ...prev, [paneId]: { ...prev[paneId], activeTabId: t.id } }));
-              }}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: 6,
-                padding: '4px 10px',
-                borderRadius: 6,
-                background: t.id === tab.id ? 'var(--bg-elevated)' : 'transparent',
-                color: t.id === tab.id ? 'var(--text-primary)' : 'var(--text-muted)',
-                cursor: 'pointer',
-              }}
-            >
-              <Folder size={13} />
-              <span style={{ maxWidth: 140, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                {t.path.split('\\').filter(Boolean).pop() || t.path}
-              </span>
-              {pane.tabs.length > 1 && (
-                <button
-                  aria-label="Fechar aba"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    closeTab(paneId, t.id);
-                  }}
-                >
-                  <X size={12} />
-                </button>
-              )}
-            </div>
-          ))}
-          <button aria-label="Nova aba" onClick={() => addTab(paneId)} style={{ padding: 4, color: 'var(--text-muted)' }}>
-            <Plus size={14} />
-          </button>
-        </div>
-
-        <div style={{ display: 'flex', gap: 8, padding: '8px', borderBottom: '1px solid var(--border-subtle)' }}>
-          <button
-            onClick={() => navigateUp(paneId, tab)}
-            style={{ padding: '4px 8px', borderRadius: 4, background: 'var(--bg-elevated)' }}
-            title="Subir diretório (Backspace)"
-          >
-            ..
-          </button>
-          <input
-            aria-label={`Caminho ${paneId}`}
-            value={tab.path}
-            onChange={(e) => {
-              const val = e.target.value;
-              setPanes((prev) => ({
-                ...prev,
-                [paneId]: {
-                  ...prev[paneId],
-                  tabs: prev[paneId].tabs.map((t) => (t.id === tab.id ? { ...t, path: val } : t)),
-                },
-              }));
-            }}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') void loadTabPath(paneId, tab.id, tab.path);
-            }}
-            style={{
-              flex: 1,
-              background: 'var(--bg-base)',
-              border: '1px solid var(--border-subtle)',
-              borderRadius: 4,
-              padding: '4px 8px',
-            }}
-          />
-          <div style={{ display: 'flex', alignItems: 'center', gap: 4, background: 'var(--bg-base)', border: '1px solid var(--border-subtle)', borderRadius: 4, padding: '0 8px' }}>
-            <Search size={13} color="#a1a1aa" />
-            <input
-              placeholder="Filtrar..."
-              value={tab.filter}
-              onChange={(e) => {
-                const filter = e.target.value;
-                setPanes((prev) => ({
-                  ...prev,
-                  [paneId]: {
-                    ...prev[paneId],
-                    tabs: prev[paneId].tabs.map((t) => (t.id === tab.id ? { ...t, filter } : t)),
-                  },
-                }));
-              }}
-              style={{ background: 'transparent', border: 0, outline: 'none', width: 110 }}
-            />
-          </div>
-          <button onClick={() => void loadTabPath(paneId, tab.id, tab.path)} title="Atualizar">
-            <RefreshCw size={14} />
-          </button>
-        </div>
-
-        <div style={{ flex: 1, overflow: 'auto', padding: 4 }}>
-          {tab.error && <div style={{ color: '#f87171', padding: 12 }}>{tab.error}</div>}
-          {!tab.error && filtered.length === 0 && (
-            <div style={{ color: 'var(--text-muted)', padding: 16 }}>Pasta vazia ou nenhum item encontrado.</div>
-          )}
-          {filtered.map((entry: FsEntry) => {
-            const selected = tab.selectedPath === entry.path;
-            return (
-              <div
-                key={entry.path}
-                onClick={() =>
-                  setPanes((prev) => ({
-                    ...prev,
-                    [paneId]: {
-                      ...prev[paneId],
-                      tabs: prev[paneId].tabs.map((t) =>
-                        t.id === tab.id ? { ...t, selectedPath: entry.path } : t
-                      ),
-                    },
-                  }))
-                }
-                onDoubleClick={() => {
-                  if (entry.isDir) {
-                    void loadTabPath(paneId, tab.id, entry.path);
-                  } else {
-                    void openWithDefaultApp(entry.path);
-                  }
-                }}
-                style={{
-                  display: 'grid',
-                  gridTemplateColumns: '1fr 90px',
-                  alignItems: 'center',
-                  padding: '6px 10px',
-                  borderRadius: 5,
-                  background: selected ? 'rgba(99, 102, 241, 0.18)' : 'transparent',
-                  cursor: 'pointer',
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-                  {entry.isDir ? <Folder size={15} color="#818cf8" /> : <File size={15} color="#a1a1aa" />}
-                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                    {entry.name}
-                  </span>
-                </div>
-                <span style={{ textAlign: 'right', color: 'var(--text-muted)', fontSize: 12 }}>
-                  {entry.isDir ? 'Pasta' : formatBytes(entry.size)}
-                </span>
-              </div>
-            );
-          })}
-        </div>
-      </section>
-    );
-  };
-
   return (
-    <div className="atlascraft-root" style={{ display: 'flex', flexDirection: 'column', height: '100vh', padding: 10, gap: 8 }}>
-      <header style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '4px 6px', flexWrap: 'wrap', gap: 8 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+    <div className="atlascraft-root">
+      <header className="ac-header">
+        <div className="ac-toolbar-group">
           <img src="/icon.svg" alt="AtlasCraft" width={24} height={24} />
           <strong>AtlasCraft</strong>
-          <div style={{ display: 'flex', gap: 6, marginLeft: 8 }}>
-            {drives.map((d) => (
-              <button
-                key={d.path}
-                onClick={() => void loadTabPath(activePane, currentTab.id, d.path)}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 5,
-                  padding: '4px 10px',
-                  borderRadius: 6,
-                  background: 'var(--bg-surface)',
-                  border: '1px solid var(--border-subtle)',
-                }}
-              >
-                <HardDrive size={13} />
-                <span>{d.name}</span>
-              </button>
-            ))}
-          </div>
+          <button
+            className={`ac-btn ${showSidebar ? 'ac-btn-active' : ''}`}
+            onClick={() => setShowSidebar((v) => !v)}
+            title="Acesso Rápido"
+          >
+            <PanelLeft size={14} />
+          </button>
+          <button
+            className={`ac-btn ${favorites.includes(currentTab.path) ? 'ac-btn-active' : ''}`}
+            onClick={() => toggleFavorite(currentTab.path)}
+            title="Fixar pasta atual nos Favoritos"
+          >
+            <Star size={14} color={favorites.includes(currentTab.path) ? '#fbbf24' : 'currentColor'} />
+          </button>
         </div>
 
-        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-          <button onClick={() => setDialog({ kind: 'new-folder', value: '' })} title="Nova Pasta" style={{ display: 'flex', alignItems: 'center', gap: 5, padding: '5px 9px', borderRadius: 6, background: 'var(--bg-surface)' }}>
+        <div className="ac-toolbar-group">
+          <button className="ac-btn" onClick={() => setDialog({ kind: 'new-folder', value: '' })}>
             <FolderPlus size={14} /> <span>Nova Pasta</span>
           </button>
-          <button onClick={() => selectedEntry && setDialog({ kind: 'rename', entry: selectedEntry, value: selectedEntry.name })} title="Renomear (F2)" style={{ display: 'flex', alignItems: 'center', gap: 5, padding: '5px 9px', borderRadius: 6, background: 'var(--bg-surface)' }}>
+          <button
+            className="ac-btn"
+            onClick={() => primaryEntry && setDialog({ kind: 'rename', entry: primaryEntry, value: primaryEntry.name })}
+          >
             <Edit3 size={14} /> <span>Renomear</span>
           </button>
-          <button onClick={() => void handleCopyToOtherPane()} title="Copiar para outro painel (F5)" style={{ display: 'flex', alignItems: 'center', gap: 5, padding: '5px 9px', borderRadius: 6, background: 'var(--bg-surface)' }}>
+          <button className="ac-btn" onClick={() => void handleCopyToOtherPane()}>
             <Copy size={14} /> <span>Copiar</span>
           </button>
-          <button onClick={() => void handleMoveToOtherPane()} title="Mover para outro painel (F6)" style={{ display: 'flex', alignItems: 'center', gap: 5, padding: '5px 9px', borderRadius: 6, background: 'var(--bg-surface)' }}>
+          <button className="ac-btn" onClick={() => void handleMoveToOtherPane()}>
             <ArrowRightLeft size={14} /> <span>Mover</span>
           </button>
-          <button onClick={() => void handleArchiveAction()} title="Compactar/Extrair" style={{ display: 'flex', alignItems: 'center', gap: 5, padding: '5px 9px', borderRadius: 6, background: 'var(--bg-surface)' }}>
+          <button className="ac-btn" onClick={() => void handleArchiveAction()}>
             <Archive size={14} /> <span>ZIP/Extrair</span>
           </button>
-          <button onClick={() => selectedEntry && setDialog({ kind: 'delete', entry: selectedEntry })} title="Enviar para Lixeira (Del)" style={{ display: 'flex', alignItems: 'center', gap: 5, padding: '5px 9px', borderRadius: 6, background: 'var(--bg-surface)' }}>
+          <button
+            className="ac-btn"
+            onClick={() => selectedEntries.length > 0 && setDialog({ kind: 'delete', entries: selectedEntries })}
+          >
             <Trash2 size={14} /> <span>Lixeira</span>
           </button>
-          <button onClick={() => void openInTerminal(currentTab.path)} title="Abrir Terminal" style={{ display: 'flex', alignItems: 'center', gap: 5, padding: '5px 9px', borderRadius: 6, background: 'var(--bg-surface)' }}>
+          <button className="ac-btn" onClick={() => void openInTerminal(currentTab.path)} title="Abrir Terminal">
             <Terminal size={14} />
           </button>
-          <button onClick={() => setShowSearchModal(true)} title="Busca Global (Ctrl+P)" style={{ display: 'flex', alignItems: 'center', gap: 5, padding: '5px 9px', borderRadius: 6, background: 'var(--bg-surface)' }}>
+          <button className="ac-btn" onClick={() => setShowSearchModal(true)}>
             <Search size={14} /> <span>Buscar</span>
           </button>
-          <button onClick={() => setDualPane((v) => !v)} style={{ display: 'flex', alignItems: 'center', gap: 5, padding: '5px 9px', borderRadius: 6, background: dualPane ? 'var(--bg-elevated)' : 'var(--bg-surface)' }}>
+          <button className={`ac-btn ${dualPane ? 'ac-btn-active' : ''}`} onClick={() => setDualPane((v) => !v)}>
             <Columns2 size={14} /> <span>Painel Duplo</span>
           </button>
-          <button onClick={() => setShowPreview((v) => !v)} style={{ display: 'flex', alignItems: 'center', gap: 5, padding: '5px 9px', borderRadius: 6, background: showPreview ? 'var(--bg-elevated)' : 'var(--bg-surface)' }}>
+          <button className={`ac-btn ${showPreview ? 'ac-btn-active' : ''}`} onClick={() => setShowPreview((v) => !v)}>
             <Eye size={14} /> <span>Preview</span>
           </button>
         </div>
       </header>
 
-      <main style={{ flex: 1, display: 'flex', gap: 10, minHeight: 0 }}>
-        {renderPane('left')}
-        {dualPane && renderPane('right')}
-        {showPreview && (
-          <aside
-            style={{
-              width: 280,
-              border: '1px solid var(--border-subtle)',
-              borderRadius: 8,
-              background: 'var(--bg-surface)',
-              padding: 12,
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 8,
-              overflow: 'auto',
+      <main className="ac-main">
+        {showSidebar && (
+          <Sidebar
+            quickAccess={quickAccess}
+            drives={drives}
+            favorites={favorites}
+            cloudRemotes={cloudRemotes}
+            onNavigate={(path) => void loadTabPath(activePane, currentTab.id, path)}
+          />
+        )}
+
+        <FilePane
+          paneId="left"
+          tabs={panes.left.tabs}
+          activeTabId={panes.left.activeTabId}
+          isActive={activePane === 'left'}
+          editingAddress={editingAddress}
+          onStartEditingAddress={() => {
+            setActivePane('left');
+            setEditingAddress(true);
+          }}
+          onStopEditingAddress={() => setEditingAddress(false)}
+          onActivatePane={() => setActivePane('left')}
+          onSelectTab={(tabId) => setPanes((p) => ({ ...p, left: { ...p.left, activeTabId: tabId } }))}
+          onAddTab={() => addTab('left')}
+          onCloseTab={(tabId) => closeTab('left', tabId)}
+          onNavigate={(tabId, path) => void loadTabPath('left', tabId, path)}
+          onNavigateUp={(tab) => navigateUp('left', tab)}
+          onFilterChange={(tabId, filter) =>
+            setPanes((p) => ({
+              ...p,
+              left: { ...p.left, tabs: p.left.tabs.map((t) => (t.id === tabId ? { ...t, filter } : t)) },
+            }))
+          }
+          onSortChange={(tabId, field) => handleSortChange('left', tabId, field)}
+          onSelectEntry={(tabId, entry, multi, range) => handleSelectEntry('left', tabId, entry, multi, range)}
+          onOpenEntry={(tabId, entry) => {
+            if (entry.isDir) void loadTabPath('left', tabId, entry.path);
+            else void openWithDefaultApp(entry.path);
+          }}
+          onContextMenu={(e, tabId, entry) => {
+            e.preventDefault();
+            setActivePane('left');
+            handleSelectEntry('left', tabId, entry, false, false);
+            setContextMenu({ x: e.clientX, y: e.clientY, entry });
+          }}
+        />
+
+        {dualPane && (
+          <FilePane
+            paneId="right"
+            tabs={panes.right.tabs}
+            activeTabId={panes.right.activeTabId}
+            isActive={activePane === 'right'}
+            editingAddress={editingAddress}
+            onStartEditingAddress={() => {
+              setActivePane('right');
+              setEditingAddress(true);
             }}
-          >
-            <div style={{ fontWeight: 600 }}>Preview</div>
-            {!selectedEntry && <div style={{ color: 'var(--text-muted)' }}>Selecione um arquivo.</div>}
-            {selectedEntry && (
-              <>
-                <div style={{ wordBreak: 'break-all' }}>{selectedEntry.name}</div>
-                <div style={{ color: 'var(--text-muted)', fontSize: 12 }}>
-                  {selectedEntry.isDir ? 'Diretório' : `Tamanho: ${formatBytes(selectedEntry.size)}`}
-                </div>
-                {previewImage && (
-                  <img
-                    src={previewImage}
-                    alt={selectedEntry.name}
-                    style={{ maxWidth: '100%', maxHeight: 240, objectFit: 'contain', borderRadius: 6, background: 'var(--bg-base)' }}
-                  />
-                )}
-                {previewText && (
-                  <pre style={{ margin: 0, whiteSpace: 'pre-wrap', fontSize: 12, color: '#d4d4d8' }}>
-                    {previewText}
-                  </pre>
-                )}
-              </>
-            )}
-          </aside>
+            onStopEditingAddress={() => setEditingAddress(false)}
+            onActivatePane={() => setActivePane('right')}
+            onSelectTab={(tabId) => setPanes((p) => ({ ...p, right: { ...p.right, activeTabId: tabId } }))}
+            onAddTab={() => addTab('right')}
+            onCloseTab={(tabId) => closeTab('right', tabId)}
+            onNavigate={(tabId, path) => void loadTabPath('right', tabId, path)}
+            onNavigateUp={(tab) => navigateUp('right', tab)}
+            onFilterChange={(tabId, filter) =>
+              setPanes((p) => ({
+                ...p,
+                right: { ...p.right, tabs: p.right.tabs.map((t) => (t.id === tabId ? { ...t, filter } : t)) },
+              }))
+            }
+            onSortChange={(tabId, field) => handleSortChange('right', tabId, field)}
+            onSelectEntry={(tabId, entry, multi, range) => handleSelectEntry('right', tabId, entry, multi, range)}
+            onOpenEntry={(tabId, entry) => {
+              if (entry.isDir) void loadTabPath('right', tabId, entry.path);
+              else void openWithDefaultApp(entry.path);
+            }}
+            onContextMenu={(e, tabId, entry) => {
+              e.preventDefault();
+              setActivePane('right');
+              handleSelectEntry('right', tabId, entry, false, false);
+              setContextMenu({ x: e.clientX, y: e.clientY, entry });
+            }}
+          />
+        )}
+
+        {showPreview && (
+          <PreviewPanel
+            selectedEntry={primaryEntry}
+            selectedCount={selectedEntries.length}
+            previewImage={previewImage}
+            previewText={previewText}
+          />
         )}
       </main>
 
-      <footer style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12, color: 'var(--text-muted)', padding: '2px 6px' }}>
-        <span>{statusMsg}</span>
+      <footer className="ac-footer">
+        <span>
+          {currentTab.entries.length} itens · {selectedEntries.length} selecionado(s)
+        </span>
         <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
           <span style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
             <Cloud size={12} /> Nuvem: {cloudRemotes.length > 0 ? cloudRemotes.join(', ') : 'rclone não configurado'}
           </span>
           <button
             onClick={async () => {
-              const next = !winEEnabled;
-              const msg = await registerWinEAutostart(next);
-              setWinEEnabled(next);
-              setStatusMsg(msg);
+              try {
+                const next = !winEEnabled;
+                const msg = await registerWinEAutostart(next);
+                setWinEEnabled(next);
+                notify(msg);
+              } catch (err) {
+                notify(String(err), true);
+              }
             }}
             style={{ color: winEEnabled ? '#818cf8' : 'var(--text-muted)' }}
           >
@@ -646,15 +647,54 @@ export function App() {
         </div>
       </footer>
 
-      {dialog && (
-        <div
-          onClick={() => setDialog(null)}
-          style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.65)', display: 'flex', justifyContent: 'center', alignItems: 'center' }}
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            style={{ width: 380, background: 'var(--bg-surface)', border: '1px solid var(--border-active)', borderRadius: 10, padding: 16, display: 'flex', flexDirection: 'column', gap: 12 }}
+      {contextMenu && (
+        <div className="ac-context-menu" style={{ left: contextMenu.x, top: contextMenu.y }}>
+          <button
+            className="ac-context-item"
+            onClick={() => {
+              if (contextMenu.entry.isDir) void loadTabPath(activePane, currentTab.id, contextMenu.entry.path);
+              else void openWithDefaultApp(contextMenu.entry.path);
+            }}
           >
+            Abrir
+          </button>
+          <button
+            className="ac-context-item"
+            onClick={() => {
+              void navigator.clipboard?.writeText(contextMenu.entry.path);
+              notify('Caminho copiado');
+            }}
+          >
+            Copiar Caminho
+          </button>
+          <button
+            className="ac-context-item"
+            onClick={() => setDialog({ kind: 'rename', entry: contextMenu.entry, value: contextMenu.entry.name })}
+          >
+            Renomear (F2)
+          </button>
+          <button className="ac-context-item" onClick={() => void handleCopyToOtherPane()}>
+            Copiar para outro painel (F5)
+          </button>
+          <button className="ac-context-item" onClick={() => void handleMoveToOtherPane()}>
+            Mover para outro painel (F6)
+          </button>
+          <button className="ac-context-item" onClick={() => void handleArchiveAction()}>
+            Compactar / Extrair
+          </button>
+          <button
+            className="ac-context-item"
+            style={{ color: '#fca5a5' }}
+            onClick={() => setDialog({ kind: 'delete', entries: [contextMenu.entry] })}
+          >
+            Enviar para Lixeira (Del)
+          </button>
+        </div>
+      )}
+
+      {dialog && (
+        <div className="ac-modal-backdrop" onClick={() => setDialog(null)}>
+          <div className="ac-modal" onClick={(e) => e.stopPropagation()}>
             <strong>
               {dialog.kind === 'new-folder' && 'Nova Pasta'}
               {dialog.kind === 'rename' && 'Renomear Item'}
@@ -662,25 +702,25 @@ export function App() {
             </strong>
             {dialog.kind === 'delete' ? (
               <div style={{ color: 'var(--text-muted)' }}>
-                Mover <strong>{dialog.entry.name}</strong> para a Lixeira do Windows?
+                Mover <strong>{dialog.entries.length} item(ns)</strong> para a Lixeira do Windows?
               </div>
             ) : (
               <input
                 autoFocus
+                className="ac-input"
                 value={dialog.value}
                 onChange={(e) => setDialog({ ...dialog, value: e.target.value })}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') void handleDialogConfirm();
                   if (e.key === 'Escape') setDialog(null);
                 }}
-                style={{ background: 'var(--bg-base)', border: '1px solid var(--border-subtle)', borderRadius: 6, padding: '6px 10px' }}
               />
             )}
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-              <button onClick={() => setDialog(null)} style={{ padding: '6px 12px', borderRadius: 6, background: 'var(--bg-elevated)' }}>
+              <button className="ac-btn" onClick={() => setDialog(null)}>
                 Cancelar
               </button>
-              <button onClick={() => void handleDialogConfirm()} style={{ padding: '6px 12px', borderRadius: 6, background: 'var(--accent)', color: '#fff' }}>
+              <button className="ac-btn ac-btn-primary" onClick={() => void handleDialogConfirm()}>
                 Confirmar
               </button>
             </div>
@@ -689,28 +729,27 @@ export function App() {
       )}
 
       {showSearchModal && (
-        <div
-          onClick={() => setShowSearchModal(false)}
-          style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.6)', display: 'flex', justifyContent: 'center', alignItems: 'flex-start', paddingTop: 80 }}
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            style={{ width: 520, background: 'var(--bg-surface)', border: '1px solid var(--border-active)', borderRadius: 10, padding: 14, display: 'flex', flexDirection: 'column', gap: 10 }}
-          >
+        <div className="ac-modal-backdrop" onClick={() => setShowSearchModal(false)}>
+          <div className="ac-modal" style={{ width: 520 }} onClick={(e) => e.stopPropagation()}>
             <div style={{ display: 'flex', gap: 8 }}>
               <input
                 autoFocus
+                className="ac-input"
+                style={{ flex: 1 }}
                 placeholder="Buscar arquivos indexados..."
                 value={searchQuery}
-                onChange={(e) => void handleRunSearch(e.target.value)}
-                style={{ flex: 1, background: 'var(--bg-base)', border: '1px solid var(--border-subtle)', borderRadius: 6, padding: '6px 10px' }}
+                onChange={async (e) => {
+                  const q = e.target.value;
+                  setSearchQuery(q);
+                  setSearchHits(q.trim() ? await searchIndexed(q) : []);
+                }}
               />
               <button
+                className="ac-btn"
                 onClick={async () => {
                   const n = await indexDirectory(currentTab.path);
-                  setStatusMsg(`Indexados ${n} itens de ${currentTab.path}`);
+                  notify(`Indexados ${n} itens de ${currentTab.path}`);
                 }}
-                style={{ padding: '6px 10px', borderRadius: 6, background: 'var(--bg-elevated)' }}
               >
                 Indexar Pasta Atual
               </button>
@@ -719,21 +758,24 @@ export function App() {
               {searchHits.map((h) => (
                 <button
                   key={h.path}
+                  className="ac-sidebar-item"
+                  style={{ flexDirection: 'column', alignItems: 'flex-start', gap: 2 }}
                   onClick={() => {
-                    const targetDir = h.isDir ? h.path : h.path.slice(0, h.path.lastIndexOf('\\')) || 'C:\\';
+                    const targetDir = h.isDir ? h.path : getParentWinPath(h.path) ?? 'C:\\';
                     void loadTabPath(activePane, currentTab.id, targetDir);
                     setShowSearchModal(false);
                   }}
-                  style={{ textAlign: 'left', padding: '6px 8px', borderRadius: 5, background: 'var(--bg-base)' }}
                 >
-                  <div>{h.name}</div>
-                  <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>{h.path}</div>
+                  <span>{h.name}</span>
+                  <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>{h.path}</span>
                 </button>
               ))}
             </div>
           </div>
         </div>
       )}
+
+      {toast && <div className={`ac-toast ${toast.isError ? 'ac-toast-error' : ''}`}>{toast.message}</div>}
     </div>
   );
 }

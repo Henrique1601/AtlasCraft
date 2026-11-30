@@ -22,6 +22,39 @@ pub struct DriveInfo {
     pub path: String,
 }
 
+#[derive(Debug, Serialize)]
+pub struct QuickAccessItem {
+    pub name: String,
+    pub path: String,
+}
+
+#[tauri::command]
+pub fn get_quick_access_paths() -> Vec<QuickAccessItem> {
+    let Ok(home) = std::env::var("USERPROFILE") else {
+        return Vec::new();
+    };
+    let candidates = [
+        ("Desktop", "Desktop"),
+        ("Downloads", "Downloads"),
+        ("Documentos", "Documents"),
+        ("Imagens", "Pictures"),
+    ];
+    let mut items = vec![QuickAccessItem {
+        name: "Usuário".to_string(),
+        path: home.clone(),
+    }];
+    for (label, folder) in candidates {
+        let p = Path::new(&home).join(folder);
+        if p.exists() {
+            items.push(QuickAccessItem {
+                name: label.to_string(),
+                path: p.to_string_lossy().to_string(),
+            });
+        }
+    }
+    items
+}
+
 #[tauri::command]
 pub fn list_drives() -> Vec<DriveInfo> {
     let mut drives = Vec::new();

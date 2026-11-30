@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import type { DriveInfo, FsEntry, RcloneItem, SearchHit } from '../types/fs';
+import type { DriveInfo, FsEntry, QuickAccessItem, RcloneItem, SearchHit } from '../types/fs';
 
 const isTauriRuntime = (): boolean =>
   typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
@@ -27,6 +27,16 @@ export async function listDrives(): Promise<DriveInfo[]> {
     ];
   }
   return invoke<DriveInfo[]>('list_drives');
+}
+
+export async function getQuickAccessPaths(): Promise<QuickAccessItem[]> {
+  if (!isTauriRuntime()) {
+    return [
+      { name: 'Downloads', path: 'C:\\Users\\Downloads' },
+      { name: 'Documentos', path: 'C:\\Users\\Documents' },
+    ];
+  }
+  return invoke<QuickAccessItem[]>('get_quick_access_paths');
 }
 
 export async function listDirectory(path: string): Promise<FsEntry[]> {
