@@ -50,6 +50,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             fs_ops::list_drives,
+            fs_ops::list_recycle_bin,
             fs_ops::get_disk_space,
             fs_ops::get_quick_access_paths,
             fs_ops::list_directory,

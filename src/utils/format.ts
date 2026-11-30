@@ -7,13 +7,22 @@ export function formatBytes(bytes: number): string {
 
 export function formatDate(ms: number): string {
   if (!ms) return '—';
-  return new Date(ms).toLocaleDateString('pt-BR', {
-    day: '2-digit',
-    month: '2-digit',
-    year: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
+  const d = new Date(ms);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+export function formatFriendlyType(isDir: boolean, ext: string): string {
+  if (isDir) return 'Pasta';
+  const e = ext.toLowerCase();
+  if (['exe', 'msi', 'bat', 'cmd'].includes(e)) return 'Aplicativo';
+  if (['zip', 'rar', '7z', 'tar', 'gz'].includes(e)) return 'Arquivo Compactado';
+  if (['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'svg', 'jfif'].includes(e)) return 'Imagem';
+  if (['mp4', 'mkv', 'webm', 'mov', 'avi'].includes(e)) return 'Vídeo';
+  if (['mp3', 'wav', 'flac', 'ogg', 'm4a'].includes(e)) return 'Áudio';
+  if (['pdf', 'doc', 'docx', 'txt', 'md'].includes(e)) return 'Documento';
+  if (['rs', 'ts', 'tsx', 'js', 'jsx', 'json', 'py', 'css', 'html', 'toml'].includes(e)) return 'Código';
+  return 'Arquivo';
 }
 
 export function joinWinPath(base: string, name: string): string {

@@ -32,6 +32,8 @@ interface SidebarProps {
   profiles: string[];
   onSwitchProfile: (name: string) => void;
   onCreateProfile: (name: string) => void;
+  onDuplicateProfile: () => void;
+  onRenameProfile: (newName: string) => void;
   activePath: string;
   activeTag: string | null;
   onSelectTag: (tag: string) => void;
@@ -69,6 +71,8 @@ export function Sidebar({
   profiles,
   onSwitchProfile,
   onCreateProfile,
+  onDuplicateProfile,
+  onRenameProfile,
   activePath,
   activeTag,
   onSelectTag,
@@ -192,6 +196,24 @@ export function Sidebar({
                     }}
                   >
                     + Novo Perfil
+                  </button>
+                  <button
+                    className="ac-dropdown-item"
+                    onClick={() => {
+                      onDuplicateProfile();
+                      setDropdownOpen(false);
+                    }}
+                  >
+                    Duplicar "{profileName}"
+                  </button>
+                  <button
+                    className="ac-dropdown-item"
+                    onClick={() => {
+                      onRenameProfile(`${profileName} 2`);
+                      setDropdownOpen(false);
+                    }}
+                  >
+                    Renomear "{profileName}"
                   </button>
                 </div>
               )}

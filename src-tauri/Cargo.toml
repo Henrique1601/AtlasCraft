@@ -1,6 +1,6 @@
 [package]
 name = "atlascraft"
-version = "0.6.0"
+version = "0.7.0"
 description = "Modern dual-pane Windows file manager"
 authors = ["AtlasCraft"]
 edition = "2021"

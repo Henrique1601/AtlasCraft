@@ -2,6 +2,16 @@
 
 Todas as mudanças notáveis do **AtlasCraft** são documentadas neste arquivo.
 
+## [0.7.0] - 2026-11-30
+
+### Changed & Added (Fidelidade 1:1 ao Atlas)
+- **Rótulos Reais de Volume:** `list_drives()` agora lê o rótulo do disco via Win32 `GetVolumeInformationW` (ex.: `Crucial m2`, `C:\`).
+- **Lixeira Navegável:** `list_recycle_bin()` via `trash::os_limited::list()` ao clicar em `Lixeira` na sidebar.
+- **Miniaturas Inline na Lista:** Arquivos de imagem exibem miniatura `17×17px` direto na linha da lista, com cache em memória.
+- **Ícones por Categoria & Tipos Amigáveis:** Ícones específicos para `.zip/.rar/.7z` (amarelo), vídeos (azul), aplicativos, áudio e textos amigáveis (`Aplicativo`, `Arquivo Compactado`, `Imagem`, `Vídeo`, `Documento`, `Código`).
+- **Datas ISO & Alinhamento:** Formato `YYYY-MM-DD HH:MM`, `Tamanho` alinhado à direita e botões separados Lista / Grade / Painel Duplo na pill flutuante.
+- **Perfis Completos:** Opções de Alternar, Duplicar, Renomear e Criar Perfil no dropdown.
+
 ## [0.6.0] - 2026-11-30
 
 ### Added

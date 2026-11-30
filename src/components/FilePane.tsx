@@ -1,26 +1,30 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AppWindow,
   ArrowDown,
   ArrowLeft,
   ArrowRight,
   ArrowUp,
   Eye,
   File,
+  FileArchive,
   FileCode,
   FileImage,
   FileText,
+  Film,
   Filter,
   Folder,
+  Music,
   RefreshCw,
 } from 'lucide-react';
 import type { FsEntry, PaneId, SortField, TabState } from '../types/fs';
 import { readImagePreview } from '../services/fsClient';
-import { formatBytes, formatDate } from '../utils/format';
+import { formatBytes, formatDate, formatFriendlyType } from '../utils/format';
 
-const IMAGE_EXTS = new Set(['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'svg']);
+const IMAGE_EXTS = new Set(['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'svg', 'jfif']);
 const thumbCache = new Map<string, string>();
 
-function GridThumb({ entry }: { entry: FsEntry }) {
+function EntryThumb({ entry, size }: { entry: FsEntry; size: number }) {
   const [src, setSrc] = useState<string>(() => thumbCache.get(entry.path) ?? '');
   const isImg = !entry.isDir && IMAGE_EXTS.has(entry.extension);
 
@@ -45,11 +49,11 @@ function GridThumb({ entry }: { entry: FsEntry }) {
       <img
         src={src}
         alt={entry.name}
-        style={{ width: 44, height: 44, objectFit: 'cover', borderRadius: 6, background: 'var(--bg-base)' }}
+        style={{ width: size, height: size, objectFit: 'cover', borderRadius: 4, background: 'var(--bg-base)', flexShrink: 0 }}
       />
     );
   }
-  return getFileIcon(entry, 28);
+  return getFileIcon(entry, size);
 }
 
 interface FilePaneProps {
@@ -83,9 +87,13 @@ const VIRTUALIZE_THRESHOLD = 150;
 function getFileIcon(entry: FsEntry, size = 15) {
   if (entry.isDir) return <Folder size={size} color="#9ca3af" />;
   const ext = entry.extension;
-  if (['png', 'jpg', 'jpeg', 'webp', 'gif', 'svg', 'bmp'].includes(ext)) return <FileImage size={size} color="#34d399" />;
+  if (['zip', 'rar', '7z', 'tar', 'gz'].includes(ext)) return <FileArchive size={size} color="#eab308" />;
+  if (['mp4', 'mkv', 'webm', 'mov', 'avi'].includes(ext)) return <Film size={size} color="#60a5fa" />;
+  if (['mp3', 'wav', 'flac', 'ogg', 'm4a'].includes(ext)) return <Music size={size} color="#a78bfa" />;
+  if (['exe', 'msi'].includes(ext)) return <AppWindow size={size} color="#94a3b8" />;
+  if (['png', 'jpg', 'jpeg', 'webp', 'gif', 'svg', 'bmp', 'jfif'].includes(ext)) return <FileImage size={size} color="#34d399" />;
   if (['ts', 'tsx', 'js', 'rs', 'py', 'json', 'toml', 'css', 'html'].includes(ext)) return <FileCode size={size} color="#fbbf24" />;
-  if (['md', 'txt', 'log'].includes(ext)) return <FileText size={size} color="#60a5fa" />;
+  if (['md', 'txt', 'log', 'pdf'].includes(ext)) return <FileText size={size} color="#60a5fa" />;
   return <File size={size} color="#8b8d94" />;
 }
 
@@ -315,7 +323,7 @@ export function FilePane({
                   onDoubleClick={() => onOpenEntry(tab.id, entry)}
                   onContextMenu={(e) => onContextMenu(e, tab.id, entry)}
                 >
-                  <GridThumb entry={entry} />
+                  <EntryThumb entry={entry} size={36} />
                   <span style={{ fontSize: 12, textAlign: 'center', wordBreak: 'break-word', maxWidth: '100%' }}>
                     {entry.name}
                   </span>
@@ -351,19 +359,19 @@ export function FilePane({
                     }}
                   />
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-                    {getFileIcon(entry)}
+                    <EntryThumb entry={entry} size={17} />
                     <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                       {entry.name}
                     </span>
                   </div>
-                  <span style={{ color: 'var(--text-muted)', fontSize: 12 }}>
+                  <span style={{ color: 'var(--text-muted)', fontSize: 12, textAlign: 'right' }}>
                     {entry.isDir ? '—' : formatBytes(entry.size)}
                   </span>
                   <span className="ac-col-hide-sm" style={{ color: 'var(--text-muted)', fontSize: 12 }}>
                     {formatDate(entry.modifiedMs)}
                   </span>
                   <span className="ac-col-hide-sm" style={{ color: 'var(--text-muted)', fontSize: 12 }}>
-                    {entry.isDir ? 'Pasta' : entry.extension ? entry.extension.toUpperCase() : 'Arquivo'}
+                    {formatFriendlyType(entry.isDir, entry.extension)}
                   </span>
                 </div>
               );

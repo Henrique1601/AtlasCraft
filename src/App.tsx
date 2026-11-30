@@ -788,6 +788,23 @@ export function App() {
             localStorage.setItem('atlascraft:profiles', JSON.stringify(next));
             switchProfile(name);
           }}
+          onDuplicateProfile={() => {
+            const copyName = `${profileName} (Cópia)`;
+            const next = [...profiles, copyName];
+            setProfiles(next);
+            localStorage.setItem('atlascraft:profiles', JSON.stringify(next));
+            localStorage.setItem(profileKey(copyName, 'favorites'), JSON.stringify(favorites));
+            localStorage.setItem(profileKey(copyName, 'settings'), JSON.stringify(settings));
+            switchProfile(copyName);
+          }}
+          onRenameProfile={(newName) => {
+            const next = profiles.map((p) => (p === profileName ? newName : p));
+            setProfiles(next);
+            localStorage.setItem('atlascraft:profiles', JSON.stringify(next));
+            localStorage.setItem(profileKey(newName, 'favorites'), JSON.stringify(favorites));
+            localStorage.setItem(profileKey(newName, 'settings'), JSON.stringify(settings));
+            switchProfile(newName);
+          }}
           activePath={currentTab.path}
           activeTag={activeTag}
           onSelectTag={async (tag) => {
@@ -1052,10 +1069,35 @@ export function App() {
           {selectedTotalBytes > 0 && <span>· {formatBytes(selectedTotalBytes)}</span>}
           <button
             className="ac-icon-btn"
-            onClick={() => toggleViewMode(activePane, currentTab.id)}
-            title="Alternar Lista / Grade"
+            onClick={() =>
+              setPanes((p) => ({
+                ...p,
+                [activePane]: {
+                  ...p[activePane],
+                  tabs: p[activePane].tabs.map((t) => (t.id === currentTab.id ? { ...t, viewMode: 'list' } : t)),
+                },
+              }))
+            }
+            title="Visualização em Lista"
+            style={{ color: currentTab.viewMode === 'list' ? '#60a5fa' : 'var(--text-muted)' }}
           >
-            {currentTab.viewMode === 'list' ? <LayoutGrid size={13} /> : <List size={13} />}
+            <List size={13} />
+          </button>
+          <button
+            className="ac-icon-btn"
+            onClick={() =>
+              setPanes((p) => ({
+                ...p,
+                [activePane]: {
+                  ...p[activePane],
+                  tabs: p[activePane].tabs.map((t) => (t.id === currentTab.id ? { ...t, viewMode: 'grid' } : t)),
+                },
+              }))
+            }
+            title="Visualização em Grade"
+            style={{ color: currentTab.viewMode === 'grid' ? '#60a5fa' : 'var(--text-muted)' }}
+          >
+            <LayoutGrid size={13} />
           </button>
           {dualPane && (
             <button

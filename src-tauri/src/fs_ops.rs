@@ -112,6 +112,52 @@ pub fn get_quick_access_paths() -> Vec<QuickAccessItem> {
     items
 }
 
+#[cfg(windows)]
+fn get_volume_label(root: &str) -> Option<String> {
+    use std::os::windows::ffi::OsStrExt;
+    extern "system" {
+        fn GetVolumeInformationW(
+            lpRootPathName: *const u16,
+            lpVolumeNameBuffer: *mut u16,
+            nVolumeNameSize: u32,
+            lpVolumeSerialNumber: *mut u32,
+            lpMaximumComponentLength: *mut u32,
+            lpFileSystemFlags: *mut u32,
+            lpFileSystemNameBuffer: *mut u16,
+            nFileSystemNameSize: u32,
+        ) -> i32;
+    }
+    let wide: Vec<u16> = std::ffi::OsStr::new(root).encode_wide().chain(Some(0)).collect();
+    let mut buf = [0u16; 260];
+    let ok = unsafe {
+        GetVolumeInformationW(
+            wide.as_ptr(),
+            buf.as_mut_ptr(),
+            buf.len() as u32,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    if ok == 0 {
+        return None;
+    }
+    let len = buf.iter().position(|&c| c == 0).unwrap_or(0);
+    let label = String::from_utf16_lossy(&buf[..len]).trim().to_string();
+    if label.is_empty() {
+        None
+    } else {
+        Some(label)
+    }
+}
+
+#[cfg(not(windows))]
+fn get_volume_label(_root: &str) -> Option<String> {
+    None
+}
+
 #[tauri::command]
 pub fn list_drives() -> Vec<DriveInfo> {
     let mut drives = Vec::new();
@@ -122,8 +168,9 @@ pub fn list_drives() -> Vec<DriveInfo> {
                 free_bytes: 0,
                 total_bytes: 0,
             });
+            let name = get_volume_label(&drive_path).unwrap_or_else(|| drive_path.clone());
             drives.push(DriveInfo {
-                name: format!("{}:\\", letter as char),
+                name,
                 path: drive_path,
                 free_bytes: space.free_bytes,
                 total_bytes: space.total_bytes,
@@ -131,6 +178,31 @@ pub fn list_drives() -> Vec<DriveInfo> {
         }
     }
     drives
+}
+
+#[tauri::command]
+pub fn list_recycle_bin() -> Result<Vec<FsEntry>, String> {
+    let items = trash::os_limited::list().map_err(|e| format!("Erro ao ler Lixeira: {}", e))?;
+    Ok(items
+        .into_iter()
+        .map(|item| {
+            let name = item.name.to_string_lossy().to_string();
+            let path = item.original_path().to_string_lossy().to_string();
+            let ext = Path::new(&name)
+                .extension()
+                .and_then(|s| s.to_str())
+                .unwrap_or("")
+                .to_lowercase();
+            FsEntry {
+                name,
+                path,
+                is_dir: ext.is_empty(),
+                size: 0,
+                modified_ms: (item.time_deleted.max(0) as u128) * 1000,
+                extension: ext,
+            }
+        })
+        .collect())
 }
 
 #[tauri::command]

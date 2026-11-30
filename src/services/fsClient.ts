@@ -27,8 +27,8 @@ const MOCK_ENTRIES: Record<string, FsEntry[]> = {
 export async function listDrives(): Promise<DriveInfo[]> {
   if (!isTauriRuntime()) {
     return [
+      { name: 'Crucial m2', path: 'D:\\', freeBytes: 171 * 1024 ** 3, totalBytes: 1024 * 1024 ** 3 },
       { name: 'C:\\', path: 'C:\\', freeBytes: 376 * 1024 ** 3, totalBytes: 512 * 1024 ** 3 },
-      { name: 'D:\\', path: 'D:\\', freeBytes: 171 * 1024 ** 3, totalBytes: 1024 * 1024 ** 3 },
     ];
   }
   return invoke<DriveInfo[]>('list_drives');
@@ -66,7 +66,11 @@ export function isCloudPath(path: string): boolean {
 
 export async function listDirectory(path: string): Promise<FsEntry[]> {
   if (!isTauriRuntime()) {
+    if (path === 'shell:RecycleBinFolder') return [];
     return MOCK_ENTRIES[path] ?? MOCK_ENTRIES['C:\\'];
+  }
+  if (path === 'shell:RecycleBinFolder') {
+    return invoke<FsEntry[]>('list_recycle_bin');
   }
   if (isCloudPath(path)) {
     const items = await listCloudPath(path);
