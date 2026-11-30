@@ -244,3 +244,9 @@ export async function registerWinEAutostart(enabled: boolean): Promise<string> {
   if (!isTauriRuntime()) return 'Disponível apenas no app desktop';
   return invoke<string>('register_win_e_autostart', { enabled });
 }
+
+export async function showNativeContextMenu(path: string): Promise<boolean> {
+  if (!isTauriRuntime()) return false;
+  await invoke('show_native_context_menu', { path });
+  return true;
+}

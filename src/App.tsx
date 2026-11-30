@@ -54,6 +54,7 @@ import {
   renameItem,
   searchIndexed,
   setFileTag,
+  showNativeContextMenu,
   watchDirectory,
   windowControl,
   type TransferProgress,
@@ -963,7 +964,13 @@ export function App() {
                   e.preventDefault();
                   setActivePane(pid);
                   handleSelectEntry(pid, tabId, entry, false, false);
-                  setContextMenu({ x: e.clientX, y: e.clientY, entry });
+                  if (!e.shiftKey && !isCloudPath(entry.path)) {
+                    void showNativeContextMenu(entry.path).then((handled) => {
+                      if (!handled) setContextMenu({ x: e.clientX, y: e.clientY, entry });
+                    }).catch(() => setContextMenu({ x: e.clientX, y: e.clientY, entry }));
+                  } else {
+                    setContextMenu({ x: e.clientX, y: e.clientY, entry });
+                  }
                 }}
                 onDropFromOtherPane={async (sourcePath, targetDir) => {
                   const name = sourcePath.split('\\').filter(Boolean).pop();

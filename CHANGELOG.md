@@ -2,6 +2,12 @@
 
 Todas as mudanças notáveis do **AtlasCraft** são documentadas neste arquivo.
 
+## [0.8.0] - 2026-11-30
+
+### Added
+- **Menu de Contexto Nativo do Windows (`IContextMenu`):** Botão direito em arquivos e pastas agora abre o menu completo do Windows Explorer (`Abrir com...`, `7-Zip`, `WinRAR`, `VS Code`, `Propriedades`, `Recortar`, `Copiar`, `Excluir`) via `show_native_context_menu` em `win_shell.rs`.
+- **Fallback / Menu AtlasCraft:** `Shift + Botão Direito` (ou modo navegador) continua abrindo o menu rápido do AtlasCraft com Etiquetas.
+
 ## [0.7.0] - 2026-11-30
 
 ### Changed & Added (Fidelidade 1:1 ao Atlas)

@@ -77,7 +77,8 @@ pub fn run() {
             watcher::watch_directory,
             win_shell::open_in_terminal,
             win_shell::open_with_default_app,
-            win_shell::register_win_e_autostart
+            win_shell::register_win_e_autostart,
+            win_shell::show_native_context_menu
         ])
         .run(tauri::generate_context!())
         .expect("error while running AtlasCraft");

@@ -1,6 +1,6 @@
 [package]
 name = "atlascraft"
-version = "0.7.0"
+version = "0.8.0"
 description = "Modern dual-pane Windows file manager"
 authors = ["AtlasCraft"]
 edition = "2021"
@@ -23,3 +23,10 @@ trash = "5.2"
 notify = "7.0"
 base64 = "0.22"
 sha2 = "0.10"
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_System_Com",
+    "Win32_UI_Shell",
+    "Win32_UI_Shell_Common",
+    "Win32_UI_WindowsAndMessaging",
+] }

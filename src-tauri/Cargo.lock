@@ -117,7 +117,7 @@ dependencies = [
 
 [[package]]
 name = "atlascraft"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "base64 0.22.1",
  "notify",
@@ -129,6 +129,7 @@ dependencies = [
  "tauri-build",
  "trash",
  "walkdir",
+ "windows",
  "zip",
 ]
 
