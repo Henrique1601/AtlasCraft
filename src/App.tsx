@@ -1,10 +1,16 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  Archive,
+  ArrowRightLeft,
   Columns2,
   Command,
+  Copy,
+  Edit3,
   File,
   Folder,
   FolderPlus,
+  GitCompare,
+  Info,
   LayoutGrid,
   List,
   Minus,
@@ -14,6 +20,7 @@ import {
   Square,
   Star,
   Terminal,
+  Trash2,
   X,
 } from 'lucide-react';
 import { CommandPalette, type PaletteCommand } from './components/CommandPalette';
@@ -28,12 +35,14 @@ import {
   createDirectory,
   deleteItem,
   extractArchive,
+  getItemProperties,
   getQuickAccessPaths,
   indexDirectory,
   isCloudPath,
   listCloudRemotes,
   listDirectory,
   listDrives,
+  listTaggedFiles,
   moveItem,
   onFsChanged,
   onTransferProgress,
@@ -44,12 +53,25 @@ import {
   registerWinEAutostart,
   renameItem,
   searchIndexed,
+  setFileTag,
   watchDirectory,
   windowControl,
   type TransferProgress,
 } from './services/fsClient';
-import type { DriveInfo, FsEntry, PaneId, QuickAccessItem, SearchHit, SortField, TabState } from './types/fs';
-import { formatBytes, getParentWinPath, joinWinPath } from './utils/format';
+import type {
+  AccentColor,
+  AppSettings,
+  DensityMode,
+  DriveInfo,
+  FsEntry,
+  ItemProperties,
+  PaneId,
+  QuickAccessItem,
+  SearchHit,
+  SortField,
+  TabState,
+} from './types/fs';
+import { formatBytes, formatDate, getParentWinPath, joinWinPath } from './utils/format';
 
 const IMAGE_EXTENSIONS = new Set(['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'svg']);
 
@@ -58,6 +80,7 @@ type DialogState =
   | { kind: 'rename'; entry: FsEntry; value: string }
   | { kind: 'bulk-rename'; entries: FsEntry[]; prefix: string }
   | { kind: 'delete'; entries: FsEntry[] }
+  | { kind: 'properties'; props: ItemProperties }
   | { kind: 'settings' }
   | { kind: 'about' }
   | null;
@@ -65,6 +88,29 @@ type DialogState =
 type ToastState = { message: string; isError?: boolean } | null;
 type ContextMenuState = { x: number; y: number; entry: FsEntry } | null;
 type UndoAction = { kind: 'rename' | 'move'; from: string; to: string };
+type ClipboardState = { mode: 'copy' | 'cut'; entries: FsEntry[] } | null;
+
+const DEFAULT_SETTINGS: AppSettings = { accent: 'blue', density: 'comfortable', autoIndex: true };
+
+function profileKey(profile: string, key: string): string {
+  return `atlascraft:profile:${profile}:${key}`;
+}
+
+function loadProfileFavorites(profile: string): string[] {
+  try {
+    return JSON.parse(localStorage.getItem(profileKey(profile, 'favorites')) || '[]') as string[];
+  } catch {
+    return [];
+  }
+}
+
+function loadProfileSettings(profile: string): AppSettings {
+  try {
+    return { ...DEFAULT_SETTINGS, ...(JSON.parse(localStorage.getItem(profileKey(profile, 'settings')) || '{}') as Partial<AppSettings>) };
+  } catch {
+    return DEFAULT_SETTINGS;
+  }
+}
 
 function createTab(path = 'C:\\'): TabState {
   return {
@@ -85,26 +131,25 @@ function createTab(path = 'C:\\'): TabState {
 }
 
 export function App() {
-  const [drives, setDrives] = useState<DriveInfo[]>([]);
-  const [quickAccess, setQuickAccess] = useState<QuickAccessItem[]>([]);
-  const [favorites, setFavorites] = useState<string[]>(() => {
+  const [profileName, setProfileName] = useState<string>(() => localStorage.getItem('atlascraft:profile') || 'Hbs');
+  const [profiles, setProfiles] = useState<string[]>(() => {
     try {
-      return JSON.parse(localStorage.getItem('atlascraft:favorites') || '[]') as string[];
+      return JSON.parse(localStorage.getItem('atlascraft:profiles') || '["Hbs","Trabalho","Pessoal"]') as string[];
     } catch {
-      return [];
+      return ['Hbs', 'Trabalho', 'Pessoal'];
     }
   });
-  const [profileName, setProfileName] = useState<string>(
-    () => localStorage.getItem('atlascraft:profile') || 'Hbs'
-  );
-  const [profiles] = useState<string[]>(['Hbs', 'Trabalho', 'Pessoal']);
-  const [sidebarWidth, setSidebarWidth] = useState<number>(
-    () => Number(localStorage.getItem('atlascraft:sidebarWidth')) || 230
-  );
+  const [settings, setSettings] = useState<AppSettings>(() => loadProfileSettings(localStorage.getItem('atlascraft:profile') || 'Hbs'));
+  const [favorites, setFavorites] = useState<string[]>(() => loadProfileFavorites(localStorage.getItem('atlascraft:profile') || 'Hbs'));
+  const [drives, setDrives] = useState<DriveInfo[]>([]);
+  const [quickAccess, setQuickAccess] = useState<QuickAccessItem[]>([]);
+  const [sidebarWidth, setSidebarWidth] = useState<number>(() => Number(localStorage.getItem('atlascraft:sidebarWidth')) || 230);
   const [showSidebar, setShowSidebar] = useState(true);
   const [dualPane, setDualPane] = useState(false);
+  const [compareMode, setCompareMode] = useState(false);
   const [showPreview, setShowPreview] = useState(false);
   const [activePane, setActivePane] = useState<PaneId>('left');
+  const [activeTag, setActiveTag] = useState<string | null>(null);
   const [editingAddress, setEditingAddress] = useState(false);
   const [previewText, setPreviewText] = useState('');
   const [previewImage, setPreviewImage] = useState('');
@@ -120,10 +165,12 @@ export function App() {
   const [transfer, setTransfer] = useState<TransferProgress | null>(null);
   const [undoStack, setUndoStack] = useState<UndoAction[]>([]);
   const [dropzoneItems, setDropzoneItems] = useState<string[]>([]);
+  const [clipboard, setClipboard] = useState<ClipboardState>(null);
 
   const [panes, setPanes] = useState<Record<PaneId, { tabs: TabState[]; activeTabId: string }>>(() => {
-    const savedLeft = localStorage.getItem('atlascraft:leftPath') || 'C:\\';
-    const savedRight = localStorage.getItem('atlascraft:rightPath') || 'C:\\Users';
+    const p = localStorage.getItem('atlascraft:profile') || 'Hbs';
+    const savedLeft = localStorage.getItem(profileKey(p, 'leftPath')) || 'C:\\';
+    const savedRight = localStorage.getItem(profileKey(p, 'rightPath')) || 'C:\\Users';
     const leftTab = createTab(savedLeft);
     const rightTab = createTab(savedRight);
     return {
@@ -143,6 +190,7 @@ export function App() {
   }, [toast]);
 
   const loadTabPath = useCallback(async (paneId: PaneId, tabId: string, targetPath: string, recordHistory = true) => {
+    setActiveTag(null);
     setPanes((prev) => ({
       ...prev,
       [paneId]: {
@@ -163,9 +211,7 @@ export function App() {
         [paneId]: {
           ...prev[paneId],
           tabs: prev[paneId].tabs.map((t) =>
-            t.id === tabId
-              ? { ...t, entries, loading: false, selectedPaths: [], lastSelectedPath: entries[0]?.path ?? null }
-              : t
+            t.id === tabId ? { ...t, entries, loading: false, selectedPaths: [], lastSelectedPath: entries[0]?.path ?? null } : t
           ),
         },
       }));
@@ -182,7 +228,16 @@ export function App() {
 
   useEffect(() => {
     listDrives().then(setDrives).catch(() => setDrives([]));
-    getQuickAccessPaths().then(setQuickAccess).catch(() => setQuickAccess([]));
+    getQuickAccessPaths()
+      .then((qa) => {
+        setQuickAccess(qa);
+        if (settings.autoIndex) {
+          qa.filter((i) => i.name === 'Downloads' || i.name === 'Documentos').forEach((i) => {
+            void indexDirectory(i.path).catch(() => {});
+          });
+        }
+      })
+      .catch(() => setQuickAccess([]));
     listCloudRemotes().then(setCloudRemotes).catch(() => setCloudRemotes([]));
     const leftTab = panes.left.tabs[0];
     const rightTab = panes.right.tabs[0];
@@ -205,6 +260,18 @@ export function App() {
   const folderCount = currentTab.entries.filter((e) => e.isDir).length;
   const fileCount = currentTab.entries.length - folderCount;
 
+  const diffMaps = useMemo(() => {
+    if (!dualPane || !compareMode) return { left: new Set<string>(), right: new Set<string>() };
+    const leftTab = panes.left.tabs.find((t) => t.id === panes.left.activeTabId) ?? panes.left.tabs[0];
+    const rightTab = panes.right.tabs.find((t) => t.id === panes.right.activeTabId) ?? panes.right.tabs[0];
+    const rightMap = new Map(rightTab.entries.map((e) => [e.name, e.size]));
+    const leftMap = new Map(leftTab.entries.map((e) => [e.name, e.size]));
+    return {
+      left: new Set(leftTab.entries.filter((e) => !rightMap.has(e.name) || rightMap.get(e.name) !== e.size).map((e) => e.path)),
+      right: new Set(rightTab.entries.filter((e) => !leftMap.has(e.name) || leftMap.get(e.name) !== e.size).map((e) => e.path)),
+    };
+  }, [compareMode, dualPane, panes]);
+
   const refreshActive = useCallback(
     () => loadTabPath(activePane, currentTab.id, currentTab.path, false),
     [activePane, currentTab.id, currentTab.path, loadTabPath]
@@ -213,8 +280,8 @@ export function App() {
   useEffect(() => {
     const leftPath = panes.left.tabs.find((t) => t.id === panes.left.activeTabId)?.path ?? 'C:\\';
     const rightPath = panes.right.tabs.find((t) => t.id === panes.right.activeTabId)?.path ?? 'C:\\Users';
-    localStorage.setItem('atlascraft:leftPath', leftPath);
-    localStorage.setItem('atlascraft:rightPath', rightPath);
+    localStorage.setItem(profileKey(profileName, 'leftPath'), leftPath);
+    localStorage.setItem(profileKey(profileName, 'rightPath'), rightPath);
     if (!isCloudPath(leftPath)) void watchDirectory('left', leftPath).catch(() => {});
     if (dualPane && !isCloudPath(rightPath)) void watchDirectory('right', rightPath).catch(() => {});
 
@@ -237,7 +304,7 @@ export function App() {
       if (unlistenFs) unlistenFs();
       if (unlistenProgress) unlistenProgress();
     };
-  }, [dualPane, loadTabPath, panes]);
+  }, [dualPane, loadTabPath, panes, profileName]);
 
   useEffect(() => {
     if (!showPreview || !primaryEntry || primaryEntry.isDir) {
@@ -254,15 +321,40 @@ export function App() {
     }
   }, [showPreview, primaryEntry]);
 
+  const handleOpenProperties = useCallback(
+    async (entry: FsEntry) => {
+      try {
+        const props = await getItemProperties(entry.path);
+        setDialog({ kind: 'properties', props });
+      } catch (err) {
+        notify(String(err), true);
+      }
+    },
+    [notify]
+  );
+
+  const handlePasteClipboard = useCallback(async () => {
+    if (!clipboard || clipboard.entries.length === 0) return;
+    try {
+      for (const entry of clipboard.entries) {
+        const dest = joinWinPath(currentTab.path, entry.name);
+        if (clipboard.mode === 'cut') await moveItem(entry.path, dest);
+        else await copyItemAsync(entry.path, dest);
+      }
+      notify(`${clipboard.entries.length} item(ns) colado(s)`);
+      if (clipboard.mode === 'cut') setClipboard(null);
+      await refreshActive();
+    } catch (err) {
+      notify(String(err), true);
+    }
+  }, [clipboard, currentTab.path, notify, refreshActive]);
+
   const handleCopyToOtherPane = useCallback(async () => {
     if (selectedEntries.length === 0) return;
     try {
       for (const entry of selectedEntries) {
-        if (isCloudPath(entry.path) || isCloudPath(otherTab.path)) {
-          await copyCloudItem(entry.path, otherTab.path);
-        } else {
-          await copyItemAsync(entry.path, joinWinPath(otherTab.path, entry.name));
-        }
+        if (isCloudPath(entry.path) || isCloudPath(otherTab.path)) await copyCloudItem(entry.path, otherTab.path);
+        else await copyItemAsync(entry.path, joinWinPath(otherTab.path, entry.name));
       }
       setTransfer(null);
       notify(`${selectedEntries.length} item(ns) copiado(s)`);
@@ -411,6 +503,11 @@ export function App() {
         navigateHistory(activePane, currentTab, 1);
         return;
       }
+      if (e.altKey && e.key === 'Enter' && primaryEntry) {
+        e.preventDefault();
+        void handleOpenProperties(primaryEntry);
+        return;
+      }
       if (dialog || showSearchModal || showPalette) return;
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA') return;
@@ -418,6 +515,23 @@ export function App() {
       if (e.key === 'Tab' && dualPane) {
         e.preventDefault();
         setActivePane(otherPaneId);
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c' && selectedEntries.length > 0) {
+        e.preventDefault();
+        setClipboard({ mode: 'copy', entries: selectedEntries });
+        notify(`${selectedEntries.length} item(ns) copiado(s) para área interna`);
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'x' && selectedEntries.length > 0) {
+        e.preventDefault();
+        setClipboard({ mode: 'cut', entries: selectedEntries });
+        notify(`${selectedEntries.length} item(ns) recortado(s)`);
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'v') {
+        e.preventDefault();
+        void handlePasteClipboard();
         return;
       }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
@@ -498,10 +612,13 @@ export function App() {
     dualPane,
     handleCopyToOtherPane,
     handleMoveToOtherPane,
+    handleOpenProperties,
+    handlePasteClipboard,
     handleUndo,
     loadTabPath,
     navigateHistory,
     navigateUp,
+    notify,
     otherPaneId,
     primaryEntry,
     selectedEntries,
@@ -559,10 +676,28 @@ export function App() {
     }
   };
 
+  const switchProfile = (nextProfile: string) => {
+    setProfileName(nextProfile);
+    localStorage.setItem('atlascraft:profile', nextProfile);
+    setFavorites(loadProfileFavorites(nextProfile));
+    setSettings(loadProfileSettings(nextProfile));
+    const pLeft = localStorage.getItem(profileKey(nextProfile, 'leftPath')) || 'C:\\';
+    void loadTabPath(activePane, currentTab.id, pLeft, false);
+    notify(`Perfil ativo: ${nextProfile}`);
+  };
+
+  const updateSettings = (patch: Partial<AppSettings>) => {
+    setSettings((prev) => {
+      const next = { ...prev, ...patch };
+      localStorage.setItem(profileKey(profileName, 'settings'), JSON.stringify(next));
+      return next;
+    });
+  };
+
   const toggleFavorite = (path: string) => {
     setFavorites((prev) => {
       const next = prev.includes(path) ? prev.filter((p) => p !== path) : [...prev, path];
-      localStorage.setItem('atlascraft:favorites', JSON.stringify(next));
+      localStorage.setItem(profileKey(profileName, 'favorites'), JSON.stringify(next));
       return next;
     });
   };
@@ -622,6 +757,7 @@ export function App() {
       { id: 'search', label: "Abrir Barra 'Ir para' / Busca", shortcut: 'Ctrl+K', run: () => setShowSearchModal(true) },
       { id: 'sidebar', label: 'Recolher / Expandir Sidebar', shortcut: 'Ctrl+Alt+B', run: () => setShowSidebar((v) => !v) },
       { id: 'dual', label: 'Alternar Painel Duplo', run: () => setDualPane((v) => !v) },
+      { id: 'compare', label: 'Comparar Pastas (Diff)', run: () => setCompareMode((v) => !v) },
       { id: 'preview', label: 'Alternar Inspetor / Visualizador', shortcut: 'Ctrl+I', run: () => setShowPreview((v) => !v) },
       { id: 'view', label: 'Alternar Lista / Grade', run: () => toggleViewMode(activePane, currentTab.id) },
       { id: 'copy', label: 'Copiar para Outro Painel', shortcut: 'F5', run: () => void handleCopyToOtherPane() },
@@ -635,7 +771,7 @@ export function App() {
   );
 
   return (
-    <div className="atlascraft-root">
+    <div className="atlascraft-root" data-accent={settings.accent} data-density={settings.density}>
       {showSidebar && (
         <Sidebar
           width={sidebarWidth}
@@ -645,12 +781,37 @@ export function App() {
           }}
           profileName={profileName}
           profiles={profiles}
-          onSwitchProfile={(p) => {
-            setProfileName(p);
-            localStorage.setItem('atlascraft:profile', p);
-            notify(`Perfil ativo: ${p}`);
+          onSwitchProfile={switchProfile}
+          onCreateProfile={(name) => {
+            const next = [...profiles, name];
+            setProfiles(next);
+            localStorage.setItem('atlascraft:profiles', JSON.stringify(next));
+            switchProfile(name);
           }}
           activePath={currentTab.path}
+          activeTag={activeTag}
+          onSelectTag={async (tag) => {
+            setActiveTag(tag);
+            const items = await listTaggedFiles(tag);
+            const mapped: FsEntry[] = items.map((item) => ({
+              name: item.path.split('\\').pop() || item.path,
+              path: item.path,
+              isDir: !item.path.includes('.'),
+              size: 0,
+              modifiedMs: 0,
+              extension: item.path.split('.').pop()?.toLowerCase() ?? '',
+            }));
+            setPanes((prev) => ({
+              ...prev,
+              [activePane]: {
+                ...prev[activePane],
+                tabs: prev[activePane].tabs.map((t) =>
+                  t.id === currentTab.id ? { ...t, entries: mapped, selectedPaths: [] } : t
+                ),
+              },
+            }));
+            notify(`Etiqueta "${tag}": ${mapped.length} item(ns)`);
+          }}
           quickAccess={quickAccess}
           drives={drives}
           favorites={favorites}
@@ -739,6 +900,8 @@ export function App() {
                 isActive={activePane === pid}
                 editingAddress={editingAddress}
                 showPreview={showPreview}
+                compact={settings.density === 'compact'}
+                diffPaths={diffMaps[pid]}
                 onStartEditingAddress={() => {
                   setActivePane(pid);
                   setEditingAddress(true);
@@ -806,9 +969,51 @@ export function App() {
               selectedCount={selectedEntries.length}
               previewImage={previewImage}
               previewText={previewText}
+              onOpenProperties={(entry) => void handleOpenProperties(entry)}
             />
           )}
         </main>
+
+        {/* Contextual Selection Bar */}
+        {selectedEntries.length > 0 && (
+          <div className="ac-selection-bar" data-testid="selection-bar">
+            <span style={{ fontSize: 12, color: 'var(--text-muted)', paddingRight: 4 }}>
+              {selectedEntries.length} selecionado(s)
+            </span>
+            <button className="ac-icon-btn" onClick={() => void handleCopyToOtherPane()} title="Copiar (F5)">
+              <Copy size={13} />
+            </button>
+            <button className="ac-icon-btn" onClick={() => void handleMoveToOtherPane()} title="Mover (F6)">
+              <ArrowRightLeft size={13} />
+            </button>
+            <button
+              className="ac-icon-btn"
+              onClick={() => {
+                if (selectedEntries.length > 1) setDialog({ kind: 'bulk-rename', entries: selectedEntries, prefix: 'item_' });
+                else if (primaryEntry) setDialog({ kind: 'rename', entry: primaryEntry, value: primaryEntry.name });
+              }}
+              title="Renomear (F2)"
+            >
+              <Edit3 size={13} />
+            </button>
+            <button className="ac-icon-btn" onClick={() => void handleArchiveAction()} title="Compactar / Extrair">
+              <Archive size={13} />
+            </button>
+            {primaryEntry && (
+              <button className="ac-icon-btn" onClick={() => void handleOpenProperties(primaryEntry)} title="Propriedades (Alt+Enter)">
+                <Info size={13} />
+              </button>
+            )}
+            <button
+              className="ac-icon-btn"
+              style={{ color: '#fca5a5' }}
+              onClick={() => setDialog({ kind: 'delete', entries: selectedEntries })}
+              title="Lixeira (Del)"
+            >
+              <Trash2 size={13} />
+            </button>
+          </div>
+        )}
 
         {/* Bottom Floating Pills */}
         <div className="ac-floating-left">
@@ -852,6 +1057,16 @@ export function App() {
           >
             {currentTab.viewMode === 'list' ? <LayoutGrid size={13} /> : <List size={13} />}
           </button>
+          {dualPane && (
+            <button
+              className="ac-icon-btn"
+              onClick={() => setCompareMode((v) => !v)}
+              title="Comparar Pastas (Diff)"
+              style={{ color: compareMode ? '#f59e0b' : 'var(--text-muted)' }}
+            >
+              <GitCompare size={13} />
+            </button>
+          )}
           <button
             className="ac-icon-btn"
             onClick={() => setDualPane((v) => !v)}
@@ -887,15 +1102,26 @@ export function App() {
           <button className="ac-context-item" onClick={() => setDialog({ kind: 'rename', entry: contextMenu.entry, value: contextMenu.entry.name })}>
             Renomear (F2)
           </button>
-          <button className="ac-context-item" onClick={() => void handleCopyToOtherPane()}>
-            Copiar para outro painel (F5)
-          </button>
-          <button className="ac-context-item" onClick={() => void handleMoveToOtherPane()}>
-            Mover para outro painel (F6)
+          <button className="ac-context-item" onClick={() => void handleOpenProperties(contextMenu.entry)}>
+            Propriedades (Alt+Enter)
           </button>
           <button className="ac-context-item" onClick={() => void handleArchiveAction()}>
             Compactar / Extrair
           </button>
+          <div className="ac-dropdown-sep" />
+          {['Trabalho', 'Projetos', 'Urgente'].map((tag) => (
+            <button
+              key={tag}
+              className="ac-context-item"
+              onClick={async () => {
+                await setFileTag(contextMenu.entry.path, tag);
+                notify(`Etiqueta "${tag}" aplicada`);
+              }}
+            >
+              Etiqueta: {tag}
+            </button>
+          ))}
+          <div className="ac-dropdown-sep" />
           <button className="ac-context-item" style={{ color: '#fca5a5' }} onClick={() => setDialog({ kind: 'delete', entries: [contextMenu.entry] })}>
             Enviar para Lixeira (Del)
           </button>
@@ -910,13 +1136,55 @@ export function App() {
               {dialog.kind === 'rename' && 'Renomear Item'}
               {dialog.kind === 'bulk-rename' && `Renomear em Lote (${dialog.entries.length} itens)`}
               {dialog.kind === 'delete' && 'Enviar para Lixeira'}
+              {dialog.kind === 'properties' && 'Propriedades'}
               {dialog.kind === 'settings' && 'Configurações'}
               {dialog.kind === 'about' && 'Sobre o AtlasCraft'}
             </strong>
-            {dialog.kind === 'settings' ? (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            {dialog.kind === 'properties' ? (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 12.5 }}>
+                <div><strong>Nome:</strong> {dialog.props.name}</div>
+                <div style={{ wordBreak: 'break-all' }}><strong>Caminho:</strong> {dialog.props.path}</div>
+                <div><strong>Tamanho:</strong> {formatBytes(dialog.props.totalBytes)} ({dialog.props.fileCount} arquivo(s))</div>
+                <div><strong>Modificado:</strong> {formatDate(dialog.props.modifiedMs)}</div>
+                <div><strong>Somente leitura:</strong> {dialog.props.readonly ? 'Sim' : 'Não'}</div>
+                {dialog.props.sha256 && (
+                  <div style={{ wordBreak: 'break-all', fontSize: 11, color: 'var(--text-muted)' }}>
+                    <strong>SHA-256:</strong> {dialog.props.sha256}
+                  </div>
+                )}
+              </div>
+            ) : dialog.kind === 'settings' ? (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <span>Helper de atalho Win+E no startup</span>
+                  <span>Cor de destaque</span>
+                  <div style={{ display: 'flex', gap: 6 }}>
+                    {(['blue', 'emerald', 'amber', 'violet'] as AccentColor[]).map((c) => (
+                      <button
+                        key={c}
+                        className={`ac-btn ${settings.accent === c ? 'ac-btn-primary' : ''}`}
+                        onClick={() => updateSettings({ accent: c })}
+                      >
+                        {c}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <span>Densidade da lista</span>
+                  <div style={{ display: 'flex', gap: 6 }}>
+                    {(['comfortable', 'compact'] as DensityMode[]).map((d) => (
+                      <button
+                        key={d}
+                        className={`ac-btn ${settings.density === d ? 'ac-btn-primary' : ''}`}
+                        onClick={() => updateSettings({ density: d })}
+                      >
+                        {d === 'comfortable' ? 'Confortável' : 'Compacta'}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <span>Helper de atalho Win+E</span>
                   <button
                     className="ac-btn"
                     onClick={async () => {
@@ -929,13 +1197,10 @@ export function App() {
                     {winEEnabled ? 'Ativo' : 'Inativo'}
                   </button>
                 </div>
-                <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-                  Nuvem rclone: {cloudRemotes.length > 0 ? cloudRemotes.join(', ') : 'Nenhum remote configurado'}
-                </div>
               </div>
             ) : dialog.kind === 'about' ? (
               <div style={{ fontSize: 12.5, color: 'var(--text-muted)', lineHeight: 1.5 }}>
-                <strong>AtlasCraft v0.5.0</strong> — Gerenciador de arquivos moderno em Tauri v2 + Rust + React.
+                <strong>AtlasCraft v0.6.0</strong> — Gerenciador de arquivos moderno em Tauri v2 + Rust + React.
                 <br />
                 Licença MIT · Perfil ativo: <strong>{profileName}</strong>
               </div>
@@ -970,9 +1235,9 @@ export function App() {
             )}
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
               <button className="ac-btn" onClick={() => setDialog(null)}>
-                {dialog.kind === 'settings' || dialog.kind === 'about' ? 'Fechar' : 'Cancelar'}
+                {dialog.kind === 'settings' || dialog.kind === 'about' || dialog.kind === 'properties' ? 'Fechar' : 'Cancelar'}
               </button>
-              {dialog.kind !== 'settings' && dialog.kind !== 'about' && (
+              {dialog.kind !== 'settings' && dialog.kind !== 'about' && dialog.kind !== 'properties' && (
                 <button className="ac-btn ac-btn-primary" onClick={() => void handleDialogConfirm()}>
                   Confirmar
                 </button>

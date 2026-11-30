@@ -2,6 +2,7 @@ mod archive;
 mod cloud;
 mod fs_ops;
 mod search;
+mod tags;
 mod watcher;
 mod win_shell;
 
@@ -52,6 +53,7 @@ pub fn run() {
             fs_ops::get_disk_space,
             fs_ops::get_quick_access_paths,
             fs_ops::list_directory,
+            fs_ops::get_item_properties,
             fs_ops::read_text_preview,
             fs_ops::read_image_preview,
             fs_ops::create_directory,
@@ -63,6 +65,9 @@ pub fn run() {
             fs_ops::delete_item,
             search::index_directory,
             search::search_indexed,
+            tags::set_file_tag,
+            tags::remove_file_tag,
+            tags::list_tagged_files,
             archive::compress_to_zip,
             archive::extract_archive,
             cloud::list_cloud_remotes,

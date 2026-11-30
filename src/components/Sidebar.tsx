@@ -31,7 +31,10 @@ interface SidebarProps {
   profileName: string;
   profiles: string[];
   onSwitchProfile: (name: string) => void;
+  onCreateProfile: (name: string) => void;
   activePath: string;
+  activeTag: string | null;
+  onSelectTag: (tag: string) => void;
   quickAccess: QuickAccessItem[];
   drives: DriveInfo[];
   favorites: string[];
@@ -65,7 +68,10 @@ export function Sidebar({
   profileName,
   profiles,
   onSwitchProfile,
+  onCreateProfile,
   activePath,
+  activeTag,
+  onSelectTag,
   quickAccess,
   drives,
   favorites,
@@ -176,6 +182,17 @@ export function Sidebar({
                       {p === profileName && <span style={{ color: '#60a5fa', fontSize: 11 }}>Ativo</span>}
                     </button>
                   ))}
+                  <button
+                    className="ac-dropdown-item"
+                    style={{ color: '#60a5fa' }}
+                    onClick={() => {
+                      const next = `Perfil ${profiles.length + 1}`;
+                      onCreateProfile(next);
+                      setDropdownOpen(false);
+                    }}
+                  >
+                    + Novo Perfil
+                  </button>
                 </div>
               )}
 
@@ -289,13 +306,21 @@ export function Sidebar({
             {sections.etiquetas ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
           </button>
           {sections.etiquetas && (
-            <div style={{ display: 'flex', gap: 6, padding: '4px 8px', flexWrap: 'wrap' }}>
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 11.5, color: '#60a5fa' }}>
-                <Tag size={11} /> Trabalho
-              </span>
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 11.5, color: '#34d399' }}>
-                <Tag size={11} /> Projetos
-              </span>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+              {[
+                { name: 'Trabalho', color: '#60a5fa' },
+                { name: 'Projetos', color: '#34d399' },
+                { name: 'Urgente', color: '#f59e0b' },
+              ].map((t) => (
+                <button
+                  key={t.name}
+                  className={`ac-sidebar-item ${activeTag === t.name ? 'ac-sidebar-item-active' : ''}`}
+                  onClick={() => onSelectTag(t.name)}
+                >
+                  <Tag size={13} color={t.color} />
+                  <span>{t.name}</span>
+                </button>
+              ))}
             </div>
           )}
         </div>

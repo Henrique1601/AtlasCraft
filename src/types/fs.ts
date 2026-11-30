@@ -41,6 +41,31 @@ export interface DiskSpaceInfo {
   totalBytes: number;
 }
 
+export interface ItemProperties {
+  name: string;
+  path: string;
+  isDir: boolean;
+  totalBytes: number;
+  fileCount: number;
+  modifiedMs: number;
+  readonly: boolean;
+  sha256: string | null;
+}
+
+export interface TaggedFile {
+  path: string;
+  tag: string;
+}
+
+export type AccentColor = 'blue' | 'emerald' | 'amber' | 'violet';
+export type DensityMode = 'comfortable' | 'compact';
+
+export interface AppSettings {
+  accent: AccentColor;
+  density: DensityMode;
+  autoIndex: boolean;
+}
+
 export interface TabState {
   id: string;
   path: string;

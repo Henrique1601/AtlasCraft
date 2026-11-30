@@ -2,6 +2,17 @@
 
 Todas as mudanças notáveis do **AtlasCraft** são documentadas neste arquivo.
 
+## [0.6.0] - 2026-11-30
+
+### Added
+- **Etiquetas (Tags) Reais em SQLite:** Módulos `tags.rs` (`set_file_tag`, `remove_file_tag`, `list_tagged_files`) com menu de contexto e filtro direto na sidebar.
+- **Propriedades (`Alt+Enter`) & SHA-256:** Cálculo recursivo de tamanho de pastas e hash SHA-256 em background (`get_item_properties`).
+- **Barra Contextual de Seleção & Clipboard (`Ctrl+C`/`Ctrl+X`/`Ctrl+V`):** Barra flutuante ao selecionar itens + copiar/recortar/colar entre pastas e abas.
+- **Comparação de Pastas (Diff):** Destaque visual de diferenças entre painel esquerdo e direito.
+- **Miniaturas Reais no Modo Grade & Preview de Mídia:** Thumbnails em cache no Grid View + player de áudio/vídeo e visualizador de PDF no Inspetor.
+- **Perfis Isolados & Personalização:** Criação e troca de perfis com favoritos/rotas/temas próprios (`blue`, `emerald`, `amber`, `violet`) e densidade (`Confortável` / `Compacta`).
+- **Auto-Indexação:** Indexação automática em background de `Downloads` e `Documentos` ao iniciar.
+
 ## [0.5.0] - 2026-11-29
 
 ### Changed & Added

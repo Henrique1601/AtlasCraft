@@ -1,3 +1,5 @@
+import { Info } from 'lucide-react';
+import { getMediaAssetUrl } from '../services/fsClient';
 import type { FsEntry } from '../types/fs';
 import { formatBytes, formatDate } from '../utils/format';
 
@@ -6,16 +8,43 @@ interface PreviewPanelProps {
   selectedCount: number;
   previewImage: string;
   previewText: string;
+  onOpenProperties: (entry: FsEntry) => void;
 }
 
 const CODE_EXTS = new Set(['rs', 'ts', 'tsx', 'js', 'jsx', 'json', 'toml', 'css', 'html', 'py', 'md']);
+const AUDIO_EXTS = new Set(['mp3', 'wav', 'ogg', 'flac', 'm4a']);
+const VIDEO_EXTS = new Set(['mp4', 'webm', 'mov']);
 
-export function PreviewPanel({ selectedEntry, selectedCount, previewImage, previewText }: PreviewPanelProps) {
-  const isCode = selectedEntry ? CODE_EXTS.has(selectedEntry.extension) : false;
+export function PreviewPanel({
+  selectedEntry,
+  selectedCount,
+  previewImage,
+  previewText,
+  onOpenProperties,
+}: PreviewPanelProps) {
+  const ext = selectedEntry?.extension ?? '';
+  const isCode = CODE_EXTS.has(ext);
+  const isAudio = AUDIO_EXTS.has(ext);
+  const isVideo = VIDEO_EXTS.has(ext);
+  const isPdf = ext === 'pdf';
+  const mediaUrl = selectedEntry && (isAudio || isVideo || isPdf) ? getMediaAssetUrl(selectedEntry.path) : '';
 
   return (
     <aside className="ac-preview">
-      <div style={{ fontWeight: 600 }}>Preview</div>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+        <span style={{ fontWeight: 600 }}>Inspetor</span>
+        {selectedEntry && (
+          <button
+            className="ac-icon-btn"
+            onClick={() => onOpenProperties(selectedEntry)}
+            title="Propriedades e SHA-256 (Alt+Enter)"
+            aria-label="Propriedades"
+          >
+            <Info size={14} />
+          </button>
+        )}
+      </div>
+
       {!selectedEntry && <div style={{ color: 'var(--text-muted)' }}>Selecione um arquivo.</div>}
       {selectedEntry && (
         <>
@@ -27,6 +56,7 @@ export function PreviewPanel({ selectedEntry, selectedCount, previewImage, previ
           <div style={{ color: 'var(--text-muted)', fontSize: 11 }}>
             Modificado: {formatDate(selectedEntry.modifiedMs)}
           </div>
+
           {previewImage && (
             <img
               src={previewImage}
@@ -34,6 +64,17 @@ export function PreviewPanel({ selectedEntry, selectedCount, previewImage, previ
               style={{ maxWidth: '100%', maxHeight: 240, objectFit: 'contain', borderRadius: 6, background: 'var(--bg-base)' }}
             />
           )}
+
+          {isAudio && mediaUrl && <audio controls src={mediaUrl} style={{ width: '100%' }} />}
+
+          {isVideo && mediaUrl && (
+            <video controls src={mediaUrl} style={{ width: '100%', maxHeight: 220, borderRadius: 6 }} />
+          )}
+
+          {isPdf && mediaUrl && (
+            <iframe title={selectedEntry.name} src={mediaUrl} style={{ width: '100%', height: 260, border: 0, borderRadius: 6 }} />
+          )}
+
           {previewText && (
             <pre
               style={{

@@ -1,7 +1,7 @@
-import { invoke } from '@tauri-apps/api/core';
+import { convertFileSrc, invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import type { DiskSpaceInfo, DriveInfo, FsEntry, QuickAccessItem, RcloneItem, SearchHit } from '../types/fs';
+import type { DiskSpaceInfo, DriveInfo, FsEntry, ItemProperties, QuickAccessItem, RcloneItem, SearchHit, TaggedFile } from '../types/fs';
 
 const isTauriRuntime = (): boolean =>
   typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
@@ -97,6 +97,42 @@ export async function readTextPreview(path: string, maxBytes = 16384): Promise<s
 export async function readImagePreview(path: string, maxBytes = 4 * 1024 * 1024): Promise<string> {
   if (!isTauriRuntime()) return '';
   return invoke<string>('read_image_preview', { path, maxBytes });
+}
+
+export function getMediaAssetUrl(path: string): string {
+  if (!isTauriRuntime()) return '';
+  return convertFileSrc(path);
+}
+
+export async function getItemProperties(path: string): Promise<ItemProperties> {
+  if (!isTauriRuntime()) {
+    return {
+      name: path.split('\\').pop() || path,
+      path,
+      isDir: !path.includes('.'),
+      totalBytes: 2048,
+      fileCount: 1,
+      modifiedMs: Date.now(),
+      readonly: false,
+      sha256: 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
+    };
+  }
+  return invoke<ItemProperties>('get_item_properties', { path });
+}
+
+export async function setFileTag(path: string, tag: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke('set_file_tag', { path, tag });
+}
+
+export async function removeFileTag(path: string, tag: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke('remove_file_tag', { path, tag });
+}
+
+export async function listTaggedFiles(tag: string): Promise<TaggedFile[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<TaggedFile[]>('list_tagged_files', { tag });
 }
 
 export async function createDirectory(path: string): Promise<void> {

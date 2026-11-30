@@ -14,7 +14,43 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import type { FsEntry, PaneId, SortField, TabState } from '../types/fs';
+import { readImagePreview } from '../services/fsClient';
 import { formatBytes, formatDate } from '../utils/format';
+
+const IMAGE_EXTS = new Set(['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'svg']);
+const thumbCache = new Map<string, string>();
+
+function GridThumb({ entry }: { entry: FsEntry }) {
+  const [src, setSrc] = useState<string>(() => thumbCache.get(entry.path) ?? '');
+  const isImg = !entry.isDir && IMAGE_EXTS.has(entry.extension);
+
+  useEffect(() => {
+    if (!isImg || src) return;
+    let active = true;
+    readImagePreview(entry.path, 512 * 1024)
+      .then((url) => {
+        if (active && url) {
+          thumbCache.set(entry.path, url);
+          setSrc(url);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [entry.path, isImg, src]);
+
+  if (src) {
+    return (
+      <img
+        src={src}
+        alt={entry.name}
+        style={{ width: 44, height: 44, objectFit: 'cover', borderRadius: 6, background: 'var(--bg-base)' }}
+      />
+    );
+  }
+  return getFileIcon(entry, 28);
+}
 
 interface FilePaneProps {
   paneId: PaneId;
@@ -22,6 +58,8 @@ interface FilePaneProps {
   isActive: boolean;
   editingAddress: boolean;
   showPreview: boolean;
+  compact: boolean;
+  diffPaths?: Set<string>;
   onStopEditingAddress: () => void;
   onStartEditingAddress: () => void;
   onActivatePane: () => void;
@@ -57,6 +95,8 @@ export function FilePane({
   isActive,
   editingAddress,
   showPreview,
+  compact,
+  diffPaths,
   onStopEditingAddress,
   onStartEditingAddress,
   onActivatePane,
@@ -112,15 +152,16 @@ export function FilePane({
     });
   }, [tab.path]);
 
+  const rowHeight = compact ? 24 : ROW_HEIGHT;
   const shouldVirtualize = tab.viewMode === 'list' && sortedEntries.length > VIRTUALIZE_THRESHOLD;
-  const startIdx = shouldVirtualize ? Math.max(0, Math.floor(scrollTop / ROW_HEIGHT) - 8) : 0;
-  const visibleCount = shouldVirtualize ? Math.ceil(viewportHeight / ROW_HEIGHT) + 16 : sortedEntries.length;
+  const startIdx = shouldVirtualize ? Math.max(0, Math.floor(scrollTop / rowHeight) - 8) : 0;
+  const visibleCount = shouldVirtualize ? Math.ceil(viewportHeight / rowHeight) + 16 : sortedEntries.length;
   const visibleEntries = shouldVirtualize
     ? sortedEntries.slice(startIdx, startIdx + visibleCount)
     : sortedEntries;
-  const topPad = shouldVirtualize ? startIdx * ROW_HEIGHT : 0;
+  const topPad = shouldVirtualize ? startIdx * rowHeight : 0;
   const bottomPad = shouldVirtualize
-    ? Math.max(0, (sortedEntries.length - (startIdx + visibleEntries.length)) * ROW_HEIGHT)
+    ? Math.max(0, (sortedEntries.length - (startIdx + visibleEntries.length)) * rowHeight)
     : 0;
 
   const canBack = tab.historyIndex > 0;
@@ -274,7 +315,7 @@ export function FilePane({
                   onDoubleClick={() => onOpenEntry(tab.id, entry)}
                   onContextMenu={(e) => onContextMenu(e, tab.id, entry)}
                 >
-                  {getFileIcon(entry, 28)}
+                  <GridThumb entry={entry} />
                   <span style={{ fontSize: 12, textAlign: 'center', wordBreak: 'break-word', maxWidth: '100%' }}>
                     {entry.name}
                   </span>
@@ -287,13 +328,14 @@ export function FilePane({
             {topPad > 0 && <div style={{ height: topPad }} />}
             {visibleEntries.map((entry) => {
               const selected = tab.selectedPaths.includes(entry.path);
+              const isDiff = diffPaths?.has(entry.path);
               return (
                 <div
                   key={entry.path}
                   draggable
                   onDragStart={(e) => e.dataTransfer.setData('text/atlascraft-path', entry.path)}
-                  className={`ac-row ${selected ? 'ac-row-selected' : ''}`}
-                  style={{ height: ROW_HEIGHT }}
+                  className={`ac-row ${selected ? 'ac-row-selected' : ''} ${isDiff ? 'ac-row-diff' : ''}`}
+                  style={{ height: rowHeight }}
                   onClick={(e) => onSelectEntry(tab.id, entry, e.ctrlKey || e.metaKey, e.shiftKey)}
                   onDoubleClick={() => onOpenEntry(tab.id, entry)}
                   onContextMenu={(e) => onContextMenu(e, tab.id, entry)}

@@ -1,5 +1,6 @@
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 use std::fs;
 use std::io::Read;
 use std::path::Path;
@@ -327,6 +328,86 @@ pub fn move_item(from: String, to: String) -> Result<(), String> {
 #[tauri::command]
 pub fn delete_item(path: String) -> Result<(), String> {
     trash::delete(&path).map_err(|e| format!("Erro ao enviar '{}' para a Lixeira: {}", path, e))
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ItemProperties {
+    pub name: String,
+    pub path: String,
+    pub is_dir: bool,
+    pub total_bytes: u64,
+    pub file_count: usize,
+    pub modified_ms: u128,
+    pub readonly: bool,
+    pub sha256: Option<String>,
+}
+
+#[tauri::command]
+pub async fn get_item_properties(path: String) -> Result<ItemProperties, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let p = Path::new(&path);
+        let meta = fs::metadata(p).map_err(|e| format!("Erro ao ler '{}': {}", path, e))?;
+        let modified_ms = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map(|d| d.as_millis())
+            .unwrap_or(0);
+        let name = p
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_else(|| path.clone());
+
+        if meta.is_dir() {
+            let mut total_bytes = 0u64;
+            let mut file_count = 0usize;
+            for entry in walkdir::WalkDir::new(p).into_iter().flatten() {
+                if entry.file_type().is_file() {
+                    file_count += 1;
+                    total_bytes += entry.metadata().map(|m| m.len()).unwrap_or(0);
+                }
+            }
+            return Ok(ItemProperties {
+                name,
+                path,
+                is_dir: true,
+                total_bytes,
+                file_count,
+                modified_ms,
+                readonly: meta.permissions().readonly(),
+                sha256: None,
+            });
+        }
+
+        let sha256 = if meta.len() <= 50 * 1024 * 1024 {
+            let mut file = fs::File::open(p).map_err(|e| e.to_string())?;
+            let mut hasher = Sha256::new();
+            let mut buf = [0u8; 8192];
+            while let Ok(n) = file.read(&mut buf) {
+                if n == 0 {
+                    break;
+                }
+                hasher.update(&buf[..n]);
+            }
+            Some(format!("{:x}", hasher.finalize()))
+        } else {
+            None
+        };
+
+        Ok(ItemProperties {
+            name,
+            path,
+            is_dir: false,
+            total_bytes: meta.len(),
+            file_count: 1,
+            modified_ms,
+            readonly: meta.permissions().readonly(),
+            sha256,
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
