@@ -8,7 +8,11 @@ interface PreviewPanelProps {
   previewText: string;
 }
 
+const CODE_EXTS = new Set(['rs', 'ts', 'tsx', 'js', 'jsx', 'json', 'toml', 'css', 'html', 'py', 'md']);
+
 export function PreviewPanel({ selectedEntry, selectedCount, previewImage, previewText }: PreviewPanelProps) {
+  const isCode = selectedEntry ? CODE_EXTS.has(selectedEntry.extension) : false;
+
   return (
     <aside className="ac-preview">
       <div style={{ fontWeight: 600 }}>Preview</div>
@@ -31,7 +35,19 @@ export function PreviewPanel({ selectedEntry, selectedCount, previewImage, previ
             />
           )}
           {previewText && (
-            <pre style={{ margin: 0, whiteSpace: 'pre-wrap', fontSize: 12, color: '#d4d4d8' }}>
+            <pre
+              style={{
+                margin: 0,
+                whiteSpace: 'pre-wrap',
+                fontSize: 11.5,
+                lineHeight: 1.45,
+                fontFamily: isCode ? 'Consolas, "Cascadia Code", monospace' : 'inherit',
+                background: isCode ? 'var(--bg-base)' : 'transparent',
+                padding: isCode ? 8 : 0,
+                borderRadius: 6,
+                color: '#d4d4d8',
+              }}
+            >
               {previewText}
             </pre>
           )}

@@ -21,12 +21,14 @@ import { Sidebar } from './components/Sidebar';
 import {
   cancelTransfer,
   compressToZip,
+  copyCloudItem,
   copyItemAsync,
   createDirectory,
   deleteItem,
   extractArchive,
   getQuickAccessPaths,
   indexDirectory,
+  isCloudPath,
   listCloudRemotes,
   listDirectory,
   listDrives,
@@ -51,6 +53,7 @@ const IMAGE_EXTENSIONS = new Set(['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 's
 type DialogState =
   | { kind: 'new-folder'; value: string }
   | { kind: 'rename'; entry: FsEntry; value: string }
+  | { kind: 'bulk-rename'; entries: FsEntry[]; prefix: string }
   | { kind: 'delete'; entries: FsEntry[] }
   | null;
 
@@ -104,8 +107,10 @@ export function App() {
   const [undoStack, setUndoStack] = useState<UndoAction[]>([]);
 
   const [panes, setPanes] = useState<Record<PaneId, { tabs: TabState[]; activeTabId: string }>>(() => {
-    const leftTab = createTab('C:\\');
-    const rightTab = createTab('C:\\Users');
+    const savedLeft = localStorage.getItem('atlascraft:leftPath') || 'C:\\';
+    const savedRight = localStorage.getItem('atlascraft:rightPath') || 'C:\\Users';
+    const leftTab = createTab(savedLeft);
+    const rightTab = createTab(savedRight);
     return {
       left: { tabs: [leftTab], activeTabId: leftTab.id },
       right: { tabs: [rightTab], activeTabId: rightTab.id },
@@ -193,9 +198,13 @@ export function App() {
   );
 
   useEffect(() => {
-    void watchDirectory('left', panes.left.tabs.find((t) => t.id === panes.left.activeTabId)?.path ?? 'C:\\').catch(() => {});
-    if (dualPane) {
-      void watchDirectory('right', panes.right.tabs.find((t) => t.id === panes.right.activeTabId)?.path ?? 'C:\\Users').catch(() => {});
+    const leftPath = panes.left.tabs.find((t) => t.id === panes.left.activeTabId)?.path ?? 'C:\\';
+    const rightPath = panes.right.tabs.find((t) => t.id === panes.right.activeTabId)?.path ?? 'C:\\Users';
+    localStorage.setItem('atlascraft:leftPath', leftPath);
+    localStorage.setItem('atlascraft:rightPath', rightPath);
+    if (!isCloudPath(leftPath)) void watchDirectory('left', leftPath).catch(() => {});
+    if (dualPane && !isCloudPath(rightPath)) {
+      void watchDirectory('right', rightPath).catch(() => {});
     }
     let unlistenFs: (() => void) | undefined;
     let unlistenProgress: (() => void) | undefined;
@@ -237,7 +246,11 @@ export function App() {
     if (selectedEntries.length === 0) return;
     try {
       for (const entry of selectedEntries) {
-        await copyItemAsync(entry.path, joinWinPath(otherTab.path, entry.name));
+        if (isCloudPath(entry.path) || isCloudPath(otherTab.path)) {
+          await copyCloudItem(entry.path, otherTab.path);
+        } else {
+          await copyItemAsync(entry.path, joinWinPath(otherTab.path, entry.name));
+        }
       }
       setTransfer(null);
       notify(`${selectedEntries.length} item(ns) copiado(s)`);
@@ -367,6 +380,8 @@ export function App() {
         else void openWithDefaultApp(primaryEntry.path);
       } else if (e.key === 'Backspace') {
         navigateUp(activePane, currentTab);
+      } else if (e.key === 'F2' && selectedEntries.length > 1) {
+        setDialog({ kind: 'bulk-rename', entries: selectedEntries, prefix: 'item_' });
       } else if (e.key === 'F2' && primaryEntry) {
         setDialog({ kind: 'rename', entry: primaryEntry, value: primaryEntry.name });
       } else if (e.key === 'F5') {
@@ -426,6 +441,15 @@ export function App() {
         await renameItem(dialog.entry.path, dest);
         setUndoStack((prev) => [...prev, { kind: 'rename', from: dialog.entry.path, to: dest }]);
         notify(`Renomeado para ${dialog.value.trim()}`);
+      } else if (dialog.kind === 'bulk-rename' && dialog.prefix.trim()) {
+        for (let i = 0; i < dialog.entries.length; i++) {
+          const entry = dialog.entries[i];
+          const parent = getParentWinPath(entry.path) ?? currentTab.path;
+          const ext = entry.extension ? `.${entry.extension}` : '';
+          const newName = `${dialog.prefix.trim()}${i + 1}${ext}`;
+          await renameItem(entry.path, joinWinPath(parent, newName));
+        }
+        notify(`${dialog.entries.length} itens renomeados em lote`);
       } else if (dialog.kind === 'delete') {
         for (const entry of dialog.entries) {
           await deleteItem(entry.path);
@@ -541,7 +565,13 @@ export function App() {
           </button>
           <button
             className="ac-btn"
-            onClick={() => primaryEntry && setDialog({ kind: 'rename', entry: primaryEntry, value: primaryEntry.name })}
+            onClick={() => {
+              if (selectedEntries.length > 1) {
+                setDialog({ kind: 'bulk-rename', entries: selectedEntries, prefix: 'item_' });
+              } else if (primaryEntry) {
+                setDialog({ kind: 'rename', entry: primaryEntry, value: primaryEntry.name });
+              }
+            }}
           >
             <Edit3 size={14} /> <span>Renomear</span>
           </button>
@@ -762,12 +792,25 @@ export function App() {
             <strong>
               {dialog.kind === 'new-folder' && 'Nova Pasta'}
               {dialog.kind === 'rename' && 'Renomear Item'}
+              {dialog.kind === 'bulk-rename' && `Renomear em Lote (${dialog.entries.length} itens)`}
               {dialog.kind === 'delete' && 'Enviar para Lixeira'}
             </strong>
             {dialog.kind === 'delete' ? (
               <div style={{ color: 'var(--text-muted)' }}>
                 Mover <strong>{dialog.entries.length} item(ns)</strong> para a Lixeira do Windows?
               </div>
+            ) : dialog.kind === 'bulk-rename' ? (
+              <input
+                autoFocus
+                className="ac-input"
+                placeholder="Prefixo (ex.: foto_)"
+                value={dialog.prefix}
+                onChange={(e) => setDialog({ ...dialog, prefix: e.target.value })}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') void handleDialogConfirm();
+                  if (e.key === 'Escape') setDialog(null);
+                }}
+              />
             ) : (
               <input
                 autoFocus

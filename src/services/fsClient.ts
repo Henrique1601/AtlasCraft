@@ -39,11 +39,32 @@ export async function getQuickAccessPaths(): Promise<QuickAccessItem[]> {
   return invoke<QuickAccessItem[]>('get_quick_access_paths');
 }
 
+export function isCloudPath(path: string): boolean {
+  const colonIdx = path.indexOf(':');
+  return colonIdx > 1;
+}
+
 export async function listDirectory(path: string): Promise<FsEntry[]> {
   if (!isTauriRuntime()) {
     return MOCK_ENTRIES[path] ?? MOCK_ENTRIES['C:\\'];
   }
+  if (isCloudPath(path)) {
+    const items = await listCloudPath(path);
+    return items.map((item) => ({
+      name: item.Name,
+      path: path.endsWith(':') || path.endsWith('/') ? `${path}${item.Name}` : `${path}/${item.Name}`,
+      isDir: item.IsDir,
+      size: Math.max(0, item.Size),
+      modifiedMs: 0,
+      extension: item.IsDir ? '' : item.Name.split('.').pop()?.toLowerCase() ?? '',
+    }));
+  }
   return invoke<FsEntry[]>('list_directory', { path });
+}
+
+export async function copyCloudItem(source: string, dest: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke('copy_cloud_item', { source, dest });
 }
 
 export async function readTextPreview(path: string, maxBytes = 16384): Promise<string> {

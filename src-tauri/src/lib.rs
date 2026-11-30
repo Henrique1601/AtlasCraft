@@ -33,6 +33,7 @@ pub fn run() {
             archive::extract_archive,
             cloud::list_cloud_remotes,
             cloud::list_cloud_path,
+            cloud::copy_cloud_item,
             watcher::watch_directory,
             win_shell::open_in_terminal,
             win_shell::open_with_default_app,

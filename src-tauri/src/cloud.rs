@@ -44,3 +44,15 @@ pub fn list_cloud_path(remote_path: String) -> Result<Vec<RcloneItem>, String> {
     serde_json::from_slice::<Vec<RcloneItem>>(&output.stdout)
         .map_err(|e| format!("Erro ao parsear saída do rclone: {}", e))
 }
+
+#[tauri::command]
+pub fn copy_cloud_item(source: String, dest: String) -> Result<(), String> {
+    let status = Command::new("rclone")
+        .args(["copy", &source, &dest])
+        .status()
+        .map_err(|e| format!("rclone não encontrado no PATH: {}", e))?;
+    if !status.success() {
+        return Err(format!("Falha ao copiar '{}' para '{}'", source, dest));
+    }
+    Ok(())
+}
