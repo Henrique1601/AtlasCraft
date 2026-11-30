@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
 import type { DriveInfo, FsEntry, RcloneItem, SearchHit } from '../types/fs';
 
 const isTauriRuntime = (): boolean =>
@@ -42,6 +43,11 @@ export async function readTextPreview(path: string, maxBytes = 16384): Promise<s
   return invoke<string>('read_text_preview', { path, maxBytes });
 }
 
+export async function readImagePreview(path: string, maxBytes = 4 * 1024 * 1024): Promise<string> {
+  if (!isTauriRuntime()) return '';
+  return invoke<string>('read_image_preview', { path, maxBytes });
+}
+
 export async function createDirectory(path: string): Promise<void> {
   if (!isTauriRuntime()) return;
   return invoke('create_directory', { path });
@@ -52,6 +58,11 @@ export async function copyItem(from: string, to: string): Promise<void> {
   return invoke('copy_item', { from, to });
 }
 
+export async function moveItem(from: string, to: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke('move_item', { from, to });
+}
+
 export async function renameItem(from: string, to: string): Promise<void> {
   if (!isTauriRuntime()) return;
   return invoke('rename_item', { from, to });
@@ -60,6 +71,16 @@ export async function renameItem(from: string, to: string): Promise<void> {
 export async function deleteItem(path: string): Promise<void> {
   if (!isTauriRuntime()) return;
   return invoke('delete_item', { path });
+}
+
+export async function watchDirectory(path: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke('watch_directory', { path });
+}
+
+export async function onFsChanged(cb: (watchedPath: string) => void): Promise<() => void> {
+  if (!isTauriRuntime()) return () => {};
+  return listen<string>('fs-changed', (event) => cb(event.payload));
 }
 
 export async function indexDirectory(root: string): Promise<number> {

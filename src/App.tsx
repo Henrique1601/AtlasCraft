@@ -1,9 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   Archive,
+  ArrowRightLeft,
   Cloud,
   Columns2,
   Copy,
+  Edit3,
   Eye,
   File,
   Folder,
@@ -26,13 +28,26 @@ import {
   listCloudRemotes,
   listDirectory,
   listDrives,
+  moveItem,
+  onFsChanged,
   openInTerminal,
   openWithDefaultApp,
+  readImagePreview,
   readTextPreview,
   registerWinEAutostart,
+  renameItem,
   searchIndexed,
+  watchDirectory,
 } from './services/fsClient';
 import type { DriveInfo, FsEntry, PaneId, SearchHit, TabState } from './types/fs';
+
+const IMAGE_EXTENSIONS = new Set(['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'svg']);
+
+type DialogState =
+  | { kind: 'new-folder'; value: string }
+  | { kind: 'rename'; entry: FsEntry; value: string }
+  | { kind: 'delete'; entry: FsEntry }
+  | null;
 
 function formatBytes(bytes: number): string {
   if (bytes === 0) return '—';
@@ -63,12 +78,14 @@ export function App() {
   const [showPreview, setShowPreview] = useState(true);
   const [activePane, setActivePane] = useState<PaneId>('left');
   const [previewText, setPreviewText] = useState<string>('');
+  const [previewImage, setPreviewImage] = useState<string>('');
   const [statusMsg, setStatusMsg] = useState<string>('Pronto');
   const [showSearchModal, setShowSearchModal] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [searchHits, setSearchHits] = useState<SearchHit[]>([]);
   const [cloudRemotes, setCloudRemotes] = useState<string[]>([]);
   const [winEEnabled, setWinEEnabled] = useState(false);
+  const [dialog, setDialog] = useState<DialogState>(null);
 
   const [panes, setPanes] = useState<Record<PaneId, { tabs: TabState[]; activeTabId: string }>>(() => {
     const leftTab = createTab('C:\\');
@@ -79,7 +96,7 @@ export function App() {
     };
   });
 
-  const loadTabPath = async (paneId: PaneId, tabId: string, targetPath: string) => {
+  const loadTabPath = useCallback(async (paneId: PaneId, tabId: string, targetPath: string) => {
     setPanes((prev) => ({
       ...prev,
       [paneId]: {
@@ -112,7 +129,7 @@ export function App() {
         },
       }));
     }
-  };
+  }, []);
 
   useEffect(() => {
     listDrives().then(setDrives).catch(() => setDrives([]));
@@ -124,17 +141,6 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'p') {
-        e.preventDefault();
-        setShowSearchModal((v) => !v);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
-
   const currentPane = panes[activePane];
   const currentTab = currentPane.tabs.find((t) => t.id === currentPane.activeTabId) ?? currentPane.tabs[0];
   const otherPaneId: PaneId = activePane === 'left' ? 'right' : 'left';
@@ -142,39 +148,138 @@ export function App() {
     panes[otherPaneId].tabs.find((t) => t.id === panes[otherPaneId].activeTabId) ?? panes[otherPaneId].tabs[0];
   const selectedEntry = currentTab?.entries.find((e) => e.path === currentTab.selectedPath) ?? null;
 
+  const refreshActive = useCallback(
+    () => loadTabPath(activePane, currentTab.id, currentTab.path),
+    [activePane, currentTab.id, currentTab.path, loadTabPath]
+  );
+
+  useEffect(() => {
+    void watchDirectory(currentTab.path).catch(() => {});
+    let unlisten: (() => void) | undefined;
+    void onFsChanged((watched) => {
+      if (watched === currentTab.path) {
+        void loadTabPath(activePane, currentTab.id, currentTab.path);
+      }
+    }).then((fn) => {
+      unlisten = fn;
+    });
+    return () => {
+      if (unlisten) unlisten();
+    };
+  }, [activePane, currentTab.id, currentTab.path, loadTabPath]);
+
   useEffect(() => {
     if (!showPreview || !selectedEntry || selectedEntry.isDir) {
       setPreviewText('');
+      setPreviewImage('');
       return;
     }
-    readTextPreview(selectedEntry.path).then(setPreviewText).catch(() => setPreviewText(''));
+    if (IMAGE_EXTENSIONS.has(selectedEntry.extension)) {
+      setPreviewText('');
+      readImagePreview(selectedEntry.path).then(setPreviewImage).catch(() => setPreviewImage(''));
+    } else {
+      setPreviewImage('');
+      readTextPreview(selectedEntry.path).then(setPreviewText).catch(() => setPreviewText(''));
+    }
   }, [showPreview, selectedEntry]);
 
-  const refreshActive = () => loadTabPath(activePane, currentTab.id, currentTab.path);
-
-  const handleNewFolder = async () => {
-    const name = window.prompt('Nome da nova pasta:');
-    if (!name?.trim()) return;
-    await createDirectory(joinWinPath(currentTab.path, name.trim()));
-    setStatusMsg(`Pasta criada: ${name}`);
-    await refreshActive();
-  };
-
-  const handleCopyToOtherPane = async () => {
+  const handleCopyToOtherPane = useCallback(async () => {
     if (!selectedEntry) return;
     const dest = joinWinPath(otherTab.path, selectedEntry.name);
     await copyItem(selectedEntry.path, dest);
     setStatusMsg(`Copiado para ${dest}`);
     await loadTabPath(otherPaneId, otherTab.id, otherTab.path);
-  };
+  }, [loadTabPath, otherPaneId, otherTab.id, otherTab.path, selectedEntry]);
 
-  const handleDeleteSelected = async () => {
+  const handleMoveToOtherPane = useCallback(async () => {
     if (!selectedEntry) return;
-    if (!window.confirm(`Excluir "${selectedEntry.name}"?`)) return;
-    await deleteItem(selectedEntry.path);
-    setStatusMsg(`Removido: ${selectedEntry.name}`);
+    const dest = joinWinPath(otherTab.path, selectedEntry.name);
+    await moveItem(selectedEntry.path, dest);
+    setStatusMsg(`Movido para ${dest}`);
     await refreshActive();
-  };
+    await loadTabPath(otherPaneId, otherTab.id, otherTab.path);
+  }, [loadTabPath, otherPaneId, otherTab.id, otherTab.path, refreshActive, selectedEntry]);
+
+  const navigateUp = useCallback(
+    (paneId: PaneId, tab: TabState) => {
+      const cleaned = tab.path.replace(/[\\/]+$/, '');
+      const idx = Math.max(cleaned.lastIndexOf('\\'), cleaned.lastIndexOf('/'));
+      if (idx <= 2) return;
+      void loadTabPath(paneId, tab.id, cleaned.slice(0, idx) || 'C:\\');
+    },
+    [loadTabPath]
+  );
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'p') {
+        e.preventDefault();
+        setShowSearchModal((v) => !v);
+        return;
+      }
+      if (dialog || showSearchModal) return;
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+
+      const filtered = currentTab.entries.filter((item) =>
+        item.name.toLowerCase().includes(currentTab.filter.trim().toLowerCase())
+      );
+      const currentIdx = filtered.findIndex((item) => item.path === currentTab.selectedPath);
+
+      if (e.key === 'ArrowDown' && filtered.length > 0) {
+        e.preventDefault();
+        const next = filtered[Math.min(currentIdx + 1, filtered.length - 1)];
+        setPanes((prev) => ({
+          ...prev,
+          [activePane]: {
+            ...prev[activePane],
+            tabs: prev[activePane].tabs.map((t) =>
+              t.id === currentTab.id ? { ...t, selectedPath: next.path } : t
+            ),
+          },
+        }));
+      } else if (e.key === 'ArrowUp' && filtered.length > 0) {
+        e.preventDefault();
+        const prevItem = filtered[Math.max(currentIdx - 1, 0)];
+        setPanes((prev) => ({
+          ...prev,
+          [activePane]: {
+            ...prev[activePane],
+            tabs: prev[activePane].tabs.map((t) =>
+              t.id === currentTab.id ? { ...t, selectedPath: prevItem.path } : t
+            ),
+          },
+        }));
+      } else if (e.key === 'Enter' && selectedEntry) {
+        if (selectedEntry.isDir) void loadTabPath(activePane, currentTab.id, selectedEntry.path);
+        else void openWithDefaultApp(selectedEntry.path);
+      } else if (e.key === 'Backspace') {
+        navigateUp(activePane, currentTab);
+      } else if (e.key === 'F2' && selectedEntry) {
+        setDialog({ kind: 'rename', entry: selectedEntry, value: selectedEntry.name });
+      } else if (e.key === 'F5') {
+        e.preventDefault();
+        void handleCopyToOtherPane();
+      } else if (e.key === 'F6') {
+        e.preventDefault();
+        void handleMoveToOtherPane();
+      } else if (e.key === 'Delete' && selectedEntry) {
+        setDialog({ kind: 'delete', entry: selectedEntry });
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    activePane,
+    currentTab,
+    dialog,
+    handleCopyToOtherPane,
+    handleMoveToOtherPane,
+    loadTabPath,
+    navigateUp,
+    selectedEntry,
+    showSearchModal,
+  ]);
 
   const handleArchiveAction = async () => {
     if (!selectedEntry) return;
@@ -188,6 +293,24 @@ export function App() {
       await compressToZip(selectedEntry.path, destZip);
       setStatusMsg(`Compactado: ${destZip}`);
     }
+    await refreshActive();
+  };
+
+  const handleDialogConfirm = async () => {
+    if (!dialog) return;
+    if (dialog.kind === 'new-folder' && dialog.value.trim()) {
+      await createDirectory(joinWinPath(currentTab.path, dialog.value.trim()));
+      setStatusMsg(`Pasta criada: ${dialog.value.trim()}`);
+    } else if (dialog.kind === 'rename' && dialog.value.trim()) {
+      const parent = dialog.entry.path.slice(0, dialog.entry.path.lastIndexOf('\\')) || currentTab.path;
+      const dest = joinWinPath(parent, dialog.value.trim());
+      await renameItem(dialog.entry.path, dest);
+      setStatusMsg(`Renomeado para ${dialog.value.trim()}`);
+    } else if (dialog.kind === 'delete') {
+      await deleteItem(dialog.entry.path);
+      setStatusMsg(`Enviado para Lixeira: ${dialog.entry.name}`);
+    }
+    setDialog(null);
     await refreshActive();
   };
 
@@ -221,13 +344,6 @@ export function App() {
         prev[paneId].activeTabId === tabId ? remaining[remaining.length - 1].id : prev[paneId].activeTabId;
       return { ...prev, [paneId]: { tabs: remaining, activeTabId: nextActive } };
     });
-  };
-
-  const navigateUp = (paneId: PaneId, tab: TabState) => {
-    const cleaned = tab.path.replace(/[\\/]+$/, '');
-    const idx = Math.max(cleaned.lastIndexOf('\\'), cleaned.lastIndexOf('/'));
-    if (idx <= 2) return;
-    void loadTabPath(paneId, tab.id, cleaned.slice(0, idx) || 'C:\\');
   };
 
   const renderPane = (paneId: PaneId) => {
@@ -299,7 +415,7 @@ export function App() {
           <button
             onClick={() => navigateUp(paneId, tab)}
             style={{ padding: '4px 8px', borderRadius: 4, background: 'var(--bg-elevated)' }}
-            title="Subir diretório"
+            title="Subir diretório (Backspace)"
           >
             ..
           </button>
@@ -434,17 +550,23 @@ export function App() {
         </div>
 
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-          <button onClick={() => void handleNewFolder()} title="Nova Pasta" style={{ display: 'flex', alignItems: 'center', gap: 5, padding: '5px 9px', borderRadius: 6, background: 'var(--bg-surface)' }}>
+          <button onClick={() => setDialog({ kind: 'new-folder', value: '' })} title="Nova Pasta" style={{ display: 'flex', alignItems: 'center', gap: 5, padding: '5px 9px', borderRadius: 6, background: 'var(--bg-surface)' }}>
             <FolderPlus size={14} /> <span>Nova Pasta</span>
           </button>
-          <button onClick={() => void handleCopyToOtherPane()} title="Copiar para outro painel" style={{ display: 'flex', alignItems: 'center', gap: 5, padding: '5px 9px', borderRadius: 6, background: 'var(--bg-surface)' }}>
+          <button onClick={() => selectedEntry && setDialog({ kind: 'rename', entry: selectedEntry, value: selectedEntry.name })} title="Renomear (F2)" style={{ display: 'flex', alignItems: 'center', gap: 5, padding: '5px 9px', borderRadius: 6, background: 'var(--bg-surface)' }}>
+            <Edit3 size={14} /> <span>Renomear</span>
+          </button>
+          <button onClick={() => void handleCopyToOtherPane()} title="Copiar para outro painel (F5)" style={{ display: 'flex', alignItems: 'center', gap: 5, padding: '5px 9px', borderRadius: 6, background: 'var(--bg-surface)' }}>
             <Copy size={14} /> <span>Copiar</span>
+          </button>
+          <button onClick={() => void handleMoveToOtherPane()} title="Mover para outro painel (F6)" style={{ display: 'flex', alignItems: 'center', gap: 5, padding: '5px 9px', borderRadius: 6, background: 'var(--bg-surface)' }}>
+            <ArrowRightLeft size={14} /> <span>Mover</span>
           </button>
           <button onClick={() => void handleArchiveAction()} title="Compactar/Extrair" style={{ display: 'flex', alignItems: 'center', gap: 5, padding: '5px 9px', borderRadius: 6, background: 'var(--bg-surface)' }}>
             <Archive size={14} /> <span>ZIP/Extrair</span>
           </button>
-          <button onClick={() => void handleDeleteSelected()} title="Excluir" style={{ display: 'flex', alignItems: 'center', gap: 5, padding: '5px 9px', borderRadius: 6, background: 'var(--bg-surface)' }}>
-            <Trash2 size={14} /> <span>Excluir</span>
+          <button onClick={() => selectedEntry && setDialog({ kind: 'delete', entry: selectedEntry })} title="Enviar para Lixeira (Del)" style={{ display: 'flex', alignItems: 'center', gap: 5, padding: '5px 9px', borderRadius: 6, background: 'var(--bg-surface)' }}>
+            <Trash2 size={14} /> <span>Lixeira</span>
           </button>
           <button onClick={() => void openInTerminal(currentTab.path)} title="Abrir Terminal" style={{ display: 'flex', alignItems: 'center', gap: 5, padding: '5px 9px', borderRadius: 6, background: 'var(--bg-surface)' }}>
             <Terminal size={14} />
@@ -486,6 +608,13 @@ export function App() {
                 <div style={{ color: 'var(--text-muted)', fontSize: 12 }}>
                   {selectedEntry.isDir ? 'Diretório' : `Tamanho: ${formatBytes(selectedEntry.size)}`}
                 </div>
+                {previewImage && (
+                  <img
+                    src={previewImage}
+                    alt={selectedEntry.name}
+                    style={{ maxWidth: '100%', maxHeight: 240, objectFit: 'contain', borderRadius: 6, background: 'var(--bg-base)' }}
+                  />
+                )}
                 {previewText && (
                   <pre style={{ margin: 0, whiteSpace: 'pre-wrap', fontSize: 12, color: '#d4d4d8' }}>
                     {previewText}
@@ -516,6 +645,48 @@ export function App() {
           </button>
         </div>
       </footer>
+
+      {dialog && (
+        <div
+          onClick={() => setDialog(null)}
+          style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.65)', display: 'flex', justifyContent: 'center', alignItems: 'center' }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{ width: 380, background: 'var(--bg-surface)', border: '1px solid var(--border-active)', borderRadius: 10, padding: 16, display: 'flex', flexDirection: 'column', gap: 12 }}
+          >
+            <strong>
+              {dialog.kind === 'new-folder' && 'Nova Pasta'}
+              {dialog.kind === 'rename' && 'Renomear Item'}
+              {dialog.kind === 'delete' && 'Enviar para Lixeira'}
+            </strong>
+            {dialog.kind === 'delete' ? (
+              <div style={{ color: 'var(--text-muted)' }}>
+                Mover <strong>{dialog.entry.name}</strong> para a Lixeira do Windows?
+              </div>
+            ) : (
+              <input
+                autoFocus
+                value={dialog.value}
+                onChange={(e) => setDialog({ ...dialog, value: e.target.value })}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') void handleDialogConfirm();
+                  if (e.key === 'Escape') setDialog(null);
+                }}
+                style={{ background: 'var(--bg-base)', border: '1px solid var(--border-subtle)', borderRadius: 6, padding: '6px 10px' }}
+              />
+            )}
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+              <button onClick={() => setDialog(null)} style={{ padding: '6px 12px', borderRadius: 6, background: 'var(--bg-elevated)' }}>
+                Cancelar
+              </button>
+              <button onClick={() => void handleDialogConfirm()} style={{ padding: '6px 12px', borderRadius: 6, background: 'var(--accent)', color: '#fff' }}>
+                Confirmar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {showSearchModal && (
         <div

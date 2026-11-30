@@ -1,3 +1,4 @@
+use base64::{engine::general_purpose::STANDARD, Engine as _};
 use serde::Serialize;
 use std::fs;
 use std::io::Read;
@@ -131,13 +132,48 @@ pub fn copy_item(from: String, to: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn delete_item(path: String) -> Result<(), String> {
-    let p = Path::new(&path);
-    if p.is_dir() {
-        fs::remove_dir_all(p).map_err(|e| format!("Erro ao remover pasta '{}': {}", path, e))
-    } else {
-        fs::remove_file(p).map_err(|e| format!("Erro ao remover arquivo '{}': {}", path, e))
+pub fn move_item(from: String, to: String) -> Result<(), String> {
+    if fs::rename(&from, &to).is_ok() {
+        return Ok(());
     }
+    copy_item(from.clone(), to)?;
+    let p = Path::new(&from);
+    if p.is_dir() {
+        fs::remove_dir_all(p).map_err(|e| format!("Erro ao finalizar movimentação '{}': {}", from, e))
+    } else {
+        fs::remove_file(p).map_err(|e| format!("Erro ao finalizar movimentação '{}': {}", from, e))
+    }
+}
+
+#[tauri::command]
+pub fn delete_item(path: String) -> Result<(), String> {
+    trash::delete(&path).map_err(|e| format!("Erro ao enviar '{}' para a Lixeira: {}", path, e))
+}
+
+#[tauri::command]
+pub fn read_image_preview(path: String, max_bytes: usize) -> Result<String, String> {
+    let ext = Path::new(&path)
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_lowercase();
+    let mime = match ext.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "webp" => "image/webp",
+        "gif" => "image/gif",
+        "bmp" => "image/bmp",
+        "svg" => "image/svg+xml",
+        _ => return Err("Formato de imagem não suportado".to_string()),
+    };
+
+    let metadata = fs::metadata(&path).map_err(|e| e.to_string())?;
+    if metadata.len() > max_bytes as u64 {
+        return Err("Imagem muito grande para preview".to_string());
+    }
+
+    let bytes = fs::read(&path).map_err(|e| format!("Erro ao ler imagem '{}': {}", path, e))?;
+    Ok(format!("data:{};base64,{}", mime, STANDARD.encode(bytes)))
 }
 
 #[cfg(test)]
@@ -161,15 +197,18 @@ mod tests {
     }
 
     #[test]
-    fn copy_rename_and_delete_file_works() {
-        let temp_dir = std::env::temp_dir().join("atlascraft_ops_test");
+    fn copy_rename_move_and_image_preview_work() {
+        let temp_dir = std::env::temp_dir().join("atlascraft_ops_test_v2");
         let _ = fs::remove_dir_all(&temp_dir);
         fs::create_dir_all(&temp_dir).unwrap();
 
         let a = temp_dir.join("a.txt");
         let b = temp_dir.join("b.txt");
         let c = temp_dir.join("c.txt");
+        let d = temp_dir.join("d.txt");
+        let svg = temp_dir.join("icon.svg");
         fs::write(&a, b"data").unwrap();
+        fs::write(&svg, b"<svg/>").unwrap();
 
         copy_item(a.to_string_lossy().to_string(), b.to_string_lossy().to_string()).unwrap();
         assert!(b.exists());
@@ -178,8 +217,12 @@ mod tests {
         assert!(!b.exists());
         assert!(c.exists());
 
-        delete_item(c.to_string_lossy().to_string()).unwrap();
+        move_item(c.to_string_lossy().to_string(), d.to_string_lossy().to_string()).unwrap();
         assert!(!c.exists());
+        assert!(d.exists());
+
+        let data_url = read_image_preview(svg.to_string_lossy().to_string(), 1024 * 1024).unwrap();
+        assert!(data_url.starts_with("data:image/svg+xml;base64,"));
 
         let _ = fs::remove_dir_all(&temp_dir);
     }
