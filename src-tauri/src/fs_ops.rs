@@ -33,6 +33,52 @@ pub struct QuickAccessItem {
     pub path: String,
 }
 
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiskSpaceInfo {
+    pub free_bytes: u64,
+    pub total_bytes: u64,
+}
+
+#[cfg(windows)]
+#[tauri::command]
+pub fn get_disk_space(path: String) -> Result<DiskSpaceInfo, String> {
+    use std::os::windows::ffi::OsStrExt;
+    extern "system" {
+        fn GetDiskFreeSpaceExW(
+            lpDirectoryName: *const u16,
+            lpFreeBytesAvailableToCaller: *mut u64,
+            lpTotalNumberOfBytes: *mut u64,
+            lpTotalNumberOfFreeBytes: *mut u64,
+        ) -> i32;
+    }
+
+    let root = path.get(..3).unwrap_or("C:\\");
+    let wide: Vec<u16> = std::ffi::OsStr::new(root).encode_wide().chain(Some(0)).collect();
+    let mut free_avail = 0u64;
+    let mut total = 0u64;
+    let mut total_free = 0u64;
+    let ok = unsafe {
+        GetDiskFreeSpaceExW(wide.as_ptr(), &mut free_avail, &mut total, &mut total_free)
+    };
+    if ok == 0 {
+        return Err("Falha ao consultar espaço em disco".to_string());
+    }
+    Ok(DiskSpaceInfo {
+        free_bytes: free_avail,
+        total_bytes: total,
+    })
+}
+
+#[cfg(not(windows))]
+#[tauri::command]
+pub fn get_disk_space(_path: String) -> Result<DiskSpaceInfo, String> {
+    Ok(DiskSpaceInfo {
+        free_bytes: 0,
+        total_bytes: 0,
+    })
+}
+
 #[tauri::command]
 pub fn get_quick_access_paths() -> Vec<QuickAccessItem> {
     let Ok(home) = std::env::var("USERPROFILE") else {

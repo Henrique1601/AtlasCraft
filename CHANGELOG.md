@@ -2,6 +2,16 @@
 
 Todas as mudanças notáveis do **AtlasCraft** são documentadas neste arquivo.
 
+## [0.4.0] - 2026-11-29
+
+### Added
+- **Janela Frameless & Header Minimalista:** Remoção da barra padrão do Windows (`decorations: false`) com controles Minimizar/Maximizar/Fechar integrados e área arrastável.
+- **Command Palette (`Ctrl+K`):** Acesso rápido por teclado a todas as ações do gerenciador.
+- **Histórico de Navegação (`←` / `→` / `Alt+←` / `Alt+→`):** Navegação por histórico em cada aba + `Ctrl+T`, `Ctrl+W` e `Tab`.
+- **Modo Grade (Grid View) & Virtualização:** Alternância Lista/Grade por aba e virtualização automática em pastas grandes (`>150` itens).
+- **Drag & Drop entre Painéis:** Arraste arquivos de um painel para o outro para copiar.
+- **Barra de Status Rica & Animações:** Espaço livre em disco (`GetDiskFreeSpaceExW`), soma de bytes selecionados e micro-interações `ac-pop-in`.
+
 ## [0.3.0] - 2026-11-29
 
 ### Added

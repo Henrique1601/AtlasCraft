@@ -32,10 +32,19 @@ export interface RcloneItem {
 
 export type SortField = 'name' | 'extension' | 'size' | 'modifiedMs';
 export type SortDir = 'asc' | 'desc';
+export type ViewMode = 'list' | 'grid';
+
+export interface DiskSpaceInfo {
+  freeBytes: number;
+  totalBytes: number;
+}
 
 export interface TabState {
   id: string;
   path: string;
+  history: string[];
+  historyIndex: number;
+  viewMode: ViewMode;
   entries: FsEntry[];
   selectedPaths: string[];
   lastSelectedPath: string | null;

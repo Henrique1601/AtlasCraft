@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import type { DriveInfo, FsEntry, QuickAccessItem, RcloneItem, SearchHit } from '../types/fs';
+import { getCurrentWindow } from '@tauri-apps/api/window';
+import type { DiskSpaceInfo, DriveInfo, FsEntry, QuickAccessItem, RcloneItem, SearchHit } from '../types/fs';
 
 const isTauriRuntime = (): boolean =>
   typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
@@ -27,6 +28,21 @@ export async function listDrives(): Promise<DriveInfo[]> {
     ];
   }
   return invoke<DriveInfo[]>('list_drives');
+}
+
+export async function getDiskSpace(path: string): Promise<DiskSpaceInfo> {
+  if (!isTauriRuntime()) {
+    return { freeBytes: 128 * 1024 ** 3, totalBytes: 512 * 1024 ** 3 };
+  }
+  return invoke<DiskSpaceInfo>('get_disk_space', { path });
+}
+
+export function windowControl(action: 'minimize' | 'maximize' | 'close'): void {
+  if (!isTauriRuntime()) return;
+  const win = getCurrentWindow();
+  if (action === 'minimize') void win.minimize();
+  else if (action === 'maximize') void win.toggleMaximize();
+  else void win.close();
 }
 
 export async function getQuickAccessPaths(): Promise<QuickAccessItem[]> {

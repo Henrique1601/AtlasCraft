@@ -7,9 +7,9 @@ describe('AtlasCraft App', () => {
     render(<App />);
     expect(screen.getByText('AtlasCraft')).toBeTruthy();
     expect(screen.getByText('Acesso Rápido')).toBeTruthy();
-    expect(screen.getByText('Painel Duplo')).toBeTruthy();
-    expect(screen.getByText('Renomear')).toBeTruthy();
-    expect(screen.getByText('Mover')).toBeTruthy();
+    expect(screen.getByLabelText('Painel Duplo')).toBeTruthy();
+    expect(screen.getByLabelText('Renomear')).toBeTruthy();
+    expect(screen.getByLabelText('Mover')).toBeTruthy();
     expect(screen.getAllByText('Preview').length).toBeGreaterThanOrEqual(1);
 
     await waitFor(() => {
@@ -17,17 +17,18 @@ describe('AtlasCraft App', () => {
     });
   });
 
-  it('abre modal de Nova Pasta, Busca Global e alterna Painel Duplo', async () => {
+  it('abre modal de Nova Pasta, Command Palette e alterna Painel Duplo', async () => {
     render(<App />);
-    fireEvent.click(screen.getByText('Nova Pasta'));
+    fireEvent.click(screen.getByLabelText('Nova Pasta'));
     expect(screen.getByText('Confirmar')).toBeTruthy();
     fireEvent.click(screen.getByText('Cancelar'));
 
-    fireEvent.click(screen.getByText('Buscar'));
-    expect(screen.getByPlaceholderText('Buscar arquivos indexados...')).toBeTruthy();
+    fireEvent.click(screen.getByLabelText('Comandos'));
+    expect(screen.getByPlaceholderText('Digite um comando...')).toBeTruthy();
+    fireEvent.keyDown(screen.getByPlaceholderText('Digite um comando...'), { key: 'Escape' });
 
     expect(screen.getByTestId('pane-right')).toBeTruthy();
-    fireEvent.click(screen.getByText('Painel Duplo'));
+    fireEvent.click(screen.getByLabelText('Painel Duplo'));
     expect(screen.queryByTestId('pane-right')).toBeNull();
   });
 });

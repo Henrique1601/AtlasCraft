@@ -1,20 +1,25 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Archive,
   ArrowRightLeft,
   Cloud,
   Columns2,
+  Command,
   Copy,
   Edit3,
   Eye,
   FolderPlus,
+  Minus,
   PanelLeft,
   Search,
+  Square,
   Star,
   Terminal,
   Trash2,
   Undo2,
+  X,
 } from 'lucide-react';
+import { CommandPalette, type PaletteCommand } from './components/CommandPalette';
 import { FilePane } from './components/FilePane';
 import { PreviewPanel } from './components/PreviewPanel';
 import { Sidebar } from './components/Sidebar';
@@ -26,6 +31,7 @@ import {
   createDirectory,
   deleteItem,
   extractArchive,
+  getDiskSpace,
   getQuickAccessPaths,
   indexDirectory,
   isCloudPath,
@@ -43,10 +49,11 @@ import {
   renameItem,
   searchIndexed,
   watchDirectory,
+  windowControl,
   type TransferProgress,
 } from './services/fsClient';
-import type { DriveInfo, FsEntry, PaneId, QuickAccessItem, SearchHit, SortField, TabState } from './types/fs';
-import { getParentWinPath, joinWinPath } from './utils/format';
+import type { DiskSpaceInfo, DriveInfo, FsEntry, PaneId, QuickAccessItem, SearchHit, SortField, TabState } from './types/fs';
+import { formatBytes, getParentWinPath, joinWinPath } from './utils/format';
 
 const IMAGE_EXTENSIONS = new Set(['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'svg']);
 
@@ -58,15 +65,16 @@ type DialogState =
   | null;
 
 type ToastState = { message: string; isError?: boolean } | null;
-
 type ContextMenuState = { x: number; y: number; entry: FsEntry } | null;
-
 type UndoAction = { kind: 'rename' | 'move'; from: string; to: string };
 
 function createTab(path = 'C:\\'): TabState {
   return {
     id: crypto.randomUUID(),
     path,
+    history: [path],
+    historyIndex: 0,
+    viewMode: 'list',
     entries: [],
     selectedPaths: [],
     lastSelectedPath: null,
@@ -97,6 +105,7 @@ export function App() {
   const [previewImage, setPreviewImage] = useState('');
   const [toast, setToast] = useState<ToastState>(null);
   const [showSearchModal, setShowSearchModal] = useState(false);
+  const [showPalette, setShowPalette] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [searchHits, setSearchHits] = useState<SearchHit[]>([]);
   const [cloudRemotes, setCloudRemotes] = useState<string[]>([]);
@@ -105,6 +114,7 @@ export function App() {
   const [contextMenu, setContextMenu] = useState<ContextMenuState>(null);
   const [transfer, setTransfer] = useState<TransferProgress | null>(null);
   const [undoStack, setUndoStack] = useState<UndoAction[]>([]);
+  const [diskSpace, setDiskSpace] = useState<DiskSpaceInfo | null>(null);
 
   const [panes, setPanes] = useState<Record<PaneId, { tabs: TabState[]; activeTabId: string }>>(() => {
     const savedLeft = localStorage.getItem('atlascraft:leftPath') || 'C:\\';
@@ -127,14 +137,17 @@ export function App() {
     return () => clearTimeout(timer);
   }, [toast]);
 
-  const loadTabPath = useCallback(async (paneId: PaneId, tabId: string, targetPath: string) => {
+  const loadTabPath = useCallback(async (paneId: PaneId, tabId: string, targetPath: string, recordHistory = true) => {
     setPanes((prev) => ({
       ...prev,
       [paneId]: {
         ...prev[paneId],
-        tabs: prev[paneId].tabs.map((t) =>
-          t.id === tabId ? { ...t, path: targetPath, loading: true, error: null } : t
-        ),
+        tabs: prev[paneId].tabs.map((t) => {
+          if (t.id !== tabId) return t;
+          if (!recordHistory || t.path === targetPath) return { ...t, path: targetPath, loading: true, error: null };
+          const nextHistory = [...t.history.slice(0, t.historyIndex + 1), targetPath];
+          return { ...t, path: targetPath, history: nextHistory, historyIndex: nextHistory.length - 1, loading: true, error: null };
+        }),
       },
     }));
 
@@ -147,13 +160,7 @@ export function App() {
           ...prev[paneId],
           tabs: prev[paneId].tabs.map((t) =>
             t.id === tabId
-              ? {
-                  ...t,
-                  entries,
-                  loading: false,
-                  selectedPaths: firstPath ? [firstPath] : [],
-                  lastSelectedPath: firstPath,
-                }
+              ? { ...t, entries, loading: false, selectedPaths: firstPath ? [firstPath] : [], lastSelectedPath: firstPath }
               : t
           ),
         },
@@ -163,9 +170,7 @@ export function App() {
         ...prev,
         [paneId]: {
           ...prev[paneId],
-          tabs: prev[paneId].tabs.map((t) =>
-            t.id === tabId ? { ...t, loading: false, error: String(err) } : t
-          ),
+          tabs: prev[paneId].tabs.map((t) => (t.id === tabId ? { ...t, loading: false, error: String(err) } : t)),
         },
       }));
     }
@@ -177,8 +182,8 @@ export function App() {
     listCloudRemotes().then(setCloudRemotes).catch(() => setCloudRemotes([]));
     const leftTab = panes.left.tabs[0];
     const rightTab = panes.right.tabs[0];
-    void loadTabPath('left', leftTab.id, leftTab.path);
-    void loadTabPath('right', rightTab.id, rightTab.path);
+    void loadTabPath('left', leftTab.id, leftTab.path, false);
+    void loadTabPath('right', rightTab.id, rightTab.path, false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -189,11 +194,12 @@ export function App() {
     panes[otherPaneId].tabs.find((t) => t.id === panes[otherPaneId].activeTabId) ?? panes[otherPaneId].tabs[0];
 
   const selectedEntries = currentTab.entries.filter((e) => currentTab.selectedPaths.includes(e.path));
+  const selectedTotalBytes = selectedEntries.reduce((acc, e) => acc + (e.isDir ? 0 : e.size), 0);
   const primaryEntry =
     currentTab.entries.find((e) => e.path === currentTab.lastSelectedPath) ?? selectedEntries[0] ?? null;
 
   const refreshActive = useCallback(
-    () => loadTabPath(activePane, currentTab.id, currentTab.path),
+    () => loadTabPath(activePane, currentTab.id, currentTab.path, false),
     [activePane, currentTab.id, currentTab.path, loadTabPath]
   );
 
@@ -203,15 +209,14 @@ export function App() {
     localStorage.setItem('atlascraft:leftPath', leftPath);
     localStorage.setItem('atlascraft:rightPath', rightPath);
     if (!isCloudPath(leftPath)) void watchDirectory('left', leftPath).catch(() => {});
-    if (dualPane && !isCloudPath(rightPath)) {
-      void watchDirectory('right', rightPath).catch(() => {});
-    }
+    if (dualPane && !isCloudPath(rightPath)) void watchDirectory('right', rightPath).catch(() => {});
+
     let unlistenFs: (() => void) | undefined;
     let unlistenProgress: (() => void) | undefined;
     void onFsChanged((watched) => {
       (['left', 'right'] as PaneId[]).forEach((pid) => {
         const t = panes[pid].tabs.find((tab) => tab.id === panes[pid].activeTabId);
-        if (t && t.path === watched) void loadTabPath(pid, t.id, t.path);
+        if (t && t.path === watched) void loadTabPath(pid, t.id, t.path, false);
       });
     }).then((fn) => {
       unlistenFs = fn;
@@ -226,6 +231,12 @@ export function App() {
       if (unlistenProgress) unlistenProgress();
     };
   }, [dualPane, loadTabPath, panes]);
+
+  useEffect(() => {
+    if (!isCloudPath(currentTab.path)) {
+      getDiskSpace(currentTab.path).then(setDiskSpace).catch(() => setDiskSpace(null));
+    }
+  }, [currentTab.path]);
 
   useEffect(() => {
     if (!showPreview || !primaryEntry || primaryEntry.isDir) {
@@ -254,7 +265,7 @@ export function App() {
       }
       setTransfer(null);
       notify(`${selectedEntries.length} item(ns) copiado(s)`);
-      await loadTabPath(otherPaneId, otherTab.id, otherTab.path);
+      await loadTabPath(otherPaneId, otherTab.id, otherTab.path, false);
     } catch (err) {
       setTransfer(null);
       notify(String(err), true);
@@ -273,7 +284,7 @@ export function App() {
       setUndoStack((prev) => [...prev, ...recorded]);
       notify(`${selectedEntries.length} item(ns) movido(s)`);
       await refreshActive();
-      await loadTabPath(otherPaneId, otherTab.id, otherTab.path);
+      await loadTabPath(otherPaneId, otherTab.id, otherTab.path, false);
     } catch (err) {
       notify(String(err), true);
     }
@@ -283,15 +294,12 @@ export function App() {
     const last = undoStack[undoStack.length - 1];
     if (!last) return;
     try {
-      if (last.kind === 'rename') {
-        await renameItem(last.to, last.from);
-      } else {
-        await moveItem(last.to, last.from);
-      }
+      if (last.kind === 'rename') await renameItem(last.to, last.from);
+      else await moveItem(last.to, last.from);
       setUndoStack((prev) => prev.slice(0, -1));
       notify(`Desfeito (${last.kind})`);
       await refreshActive();
-      await loadTabPath(otherPaneId, otherTab.id, otherTab.path);
+      await loadTabPath(otherPaneId, otherTab.id, otherTab.path, false);
     } catch (err) {
       notify(String(err), true);
     }
@@ -305,6 +313,45 @@ export function App() {
     [loadTabPath]
   );
 
+  const navigateHistory = useCallback(
+    (paneId: PaneId, tab: TabState, delta: -1 | 1) => {
+      const nextIdx = tab.historyIndex + delta;
+      if (nextIdx < 0 || nextIdx >= tab.history.length) return;
+      const target = tab.history[nextIdx];
+      setPanes((prev) => ({
+        ...prev,
+        [paneId]: {
+          ...prev[paneId],
+          tabs: prev[paneId].tabs.map((t) => (t.id === tab.id ? { ...t, historyIndex: nextIdx } : t)),
+        },
+      }));
+      void loadTabPath(paneId, tab.id, target, false);
+    },
+    [loadTabPath]
+  );
+
+  const addTab = useCallback(
+    (paneId: PaneId) => {
+      const newTab = createTab('C:\\');
+      setPanes((prev) => ({
+        ...prev,
+        [paneId]: { tabs: [...prev[paneId].tabs, newTab], activeTabId: newTab.id },
+      }));
+      void loadTabPath(paneId, newTab.id, newTab.path, false);
+    },
+    [loadTabPath]
+  );
+
+  const closeTab = useCallback((paneId: PaneId, tabId: string) => {
+    setPanes((prev) => {
+      const remaining = prev[paneId].tabs.filter((t) => t.id !== tabId);
+      if (remaining.length === 0) return prev;
+      const nextActive =
+        prev[paneId].activeTabId === tabId ? remaining[remaining.length - 1].id : prev[paneId].activeTabId;
+      return { ...prev, [paneId]: { tabs: remaining, activeTabId: nextActive } };
+    });
+  }, []);
+
   useEffect(() => {
     const closeMenu = () => setContextMenu(null);
     window.addEventListener('click', closeMenu);
@@ -313,6 +360,11 @@ export function App() {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setShowPalette((v) => !v);
+        return;
+      }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'p') {
         e.preventDefault();
         setShowSearchModal((v) => !v);
@@ -323,10 +375,35 @@ export function App() {
         setEditingAddress(true);
         return;
       }
-      if (dialog || showSearchModal) return;
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 't') {
+        e.preventDefault();
+        addTab(activePane);
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'w') {
+        e.preventDefault();
+        closeTab(activePane, currentTab.id);
+        return;
+      }
+      if (e.altKey && e.key === 'ArrowLeft') {
+        e.preventDefault();
+        navigateHistory(activePane, currentTab, -1);
+        return;
+      }
+      if (e.altKey && e.key === 'ArrowRight') {
+        e.preventDefault();
+        navigateHistory(activePane, currentTab, 1);
+        return;
+      }
+      if (dialog || showSearchModal || showPalette) return;
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA') return;
 
+      if (e.key === 'Tab' && dualPane) {
+        e.preventDefault();
+        setActivePane(otherPaneId);
+        return;
+      }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
         e.preventDefault();
         void handleUndo();
@@ -398,19 +475,25 @@ export function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
     activePane,
+    addTab,
+    closeTab,
     currentTab,
     dialog,
+    dualPane,
     handleCopyToOtherPane,
     handleMoveToOtherPane,
     handleUndo,
     loadTabPath,
+    navigateHistory,
     navigateUp,
+    otherPaneId,
     primaryEntry,
     selectedEntries,
+    showPalette,
     showSearchModal,
   ]);
 
-  const handleArchiveAction = async () => {
+  const handleArchiveAction = useCallback(async () => {
     if (!primaryEntry) return;
     try {
       const lower = primaryEntry.name.toLowerCase();
@@ -427,7 +510,7 @@ export function App() {
     } catch (err) {
       notify(String(err), true);
     }
-  };
+  }, [currentTab.path, notify, primaryEntry, refreshActive]);
 
   const handleDialogConfirm = async () => {
     if (!dialog) return;
@@ -446,14 +529,11 @@ export function App() {
           const entry = dialog.entries[i];
           const parent = getParentWinPath(entry.path) ?? currentTab.path;
           const ext = entry.extension ? `.${entry.extension}` : '';
-          const newName = `${dialog.prefix.trim()}${i + 1}${ext}`;
-          await renameItem(entry.path, joinWinPath(parent, newName));
+          await renameItem(entry.path, joinWinPath(parent, `${dialog.prefix.trim()}${i + 1}${ext}`));
         }
         notify(`${dialog.entries.length} itens renomeados em lote`);
       } else if (dialog.kind === 'delete') {
-        for (const entry of dialog.entries) {
-          await deleteItem(entry.path);
-        }
+        for (const entry of dialog.entries) await deleteItem(entry.path);
         notify(`${dialog.entries.length} item(ns) enviado(s) para Lixeira`);
       }
       setDialog(null);
@@ -489,9 +569,7 @@ export function App() {
           }
           if (multi) {
             const exists = t.selectedPaths.includes(entry.path);
-            const next = exists
-              ? t.selectedPaths.filter((p) => p !== entry.path)
-              : [...t.selectedPaths, entry.path];
+            const next = exists ? t.selectedPaths.filter((p) => p !== entry.path) : [...t.selectedPaths, entry.path];
             return { ...t, selectedPaths: next, lastSelectedPath: entry.path };
           }
           return { ...t, selectedPaths: [entry.path], lastSelectedPath: entry.path };
@@ -506,105 +584,110 @@ export function App() {
       [paneId]: {
         ...prev[paneId],
         tabs: prev[paneId].tabs.map((t) =>
-          t.id === tabId
-            ? {
-                ...t,
-                sortField: field,
-                sortDir: t.sortField === field && t.sortDir === 'asc' ? 'desc' : 'asc',
-              }
-            : t
+          t.id === tabId ? { ...t, sortField: field, sortDir: t.sortField === field && t.sortDir === 'asc' ? 'desc' : 'asc' } : t
         ),
       },
     }));
   };
 
-  const addTab = (paneId: PaneId) => {
-    const newTab = createTab('C:\\');
+  const toggleViewMode = (paneId: PaneId, tabId: string) => {
     setPanes((prev) => ({
       ...prev,
-      [paneId]: { tabs: [...prev[paneId].tabs, newTab], activeTabId: newTab.id },
+      [paneId]: {
+        ...prev[paneId],
+        tabs: prev[paneId].tabs.map((t) => (t.id === tabId ? { ...t, viewMode: t.viewMode === 'list' ? 'grid' : 'list' } : t)),
+      },
     }));
-    void loadTabPath(paneId, newTab.id, newTab.path);
   };
 
-  const closeTab = (paneId: PaneId, tabId: string) => {
-    setPanes((prev) => {
-      const remaining = prev[paneId].tabs.filter((t) => t.id !== tabId);
-      if (remaining.length === 0) return prev;
-      const nextActive =
-        prev[paneId].activeTabId === tabId ? remaining[remaining.length - 1].id : prev[paneId].activeTabId;
-      return { ...prev, [paneId]: { tabs: remaining, activeTabId: nextActive } };
-    });
-  };
+  const paletteCommands: PaletteCommand[] = useMemo(
+    () => [
+      { id: 'new-folder', label: 'Nova Pasta', run: () => setDialog({ kind: 'new-folder', value: '' }) },
+      { id: 'search', label: 'Busca Indexada Global', shortcut: 'Ctrl+P', run: () => setShowSearchModal(true) },
+      { id: 'dual', label: 'Alternar Painel Duplo', run: () => setDualPane((v) => !v) },
+      { id: 'sidebar', label: 'Alternar Sidebar', run: () => setShowSidebar((v) => !v) },
+      { id: 'preview', label: 'Alternar Preview', run: () => setShowPreview((v) => !v) },
+      { id: 'view', label: 'Alternar Lista / Grade', run: () => toggleViewMode(activePane, currentTab.id) },
+      { id: 'copy', label: 'Copiar para Outro Painel', shortcut: 'F5', run: () => void handleCopyToOtherPane() },
+      { id: 'move', label: 'Mover para Outro Painel', shortcut: 'F6', run: () => void handleMoveToOtherPane() },
+      { id: 'zip', label: 'Compactar / Extrair', run: () => void handleArchiveAction() },
+      { id: 'term', label: 'Abrir Terminal na Pasta Atual', run: () => void openInTerminal(currentTab.path) },
+      { id: 'undo', label: 'Desfazer Última Ação', shortcut: 'Ctrl+Z', run: () => void handleUndo() },
+    ],
+    [activePane, currentTab.id, currentTab.path, handleArchiveAction, handleCopyToOtherPane, handleMoveToOtherPane, handleUndo]
+  );
 
   return (
     <div className="atlascraft-root">
-      <header className="ac-header">
-        <div className="ac-toolbar-group">
-          <img src="/icon.svg" alt="AtlasCraft" width={24} height={24} />
-          <strong>AtlasCraft</strong>
-          <button
-            className={`ac-btn ${showSidebar ? 'ac-btn-active' : ''}`}
-            onClick={() => setShowSidebar((v) => !v)}
-            title="Acesso Rápido"
-          >
+      <header className="ac-titlebar" data-tauri-drag-region>
+        <div className="ac-toolbar-group" data-tauri-drag-region>
+          <img src="/icon.svg" alt="AtlasCraft" width={20} height={20} />
+          <strong style={{ fontSize: 13 }}>AtlasCraft</strong>
+          <button className={`ac-btn ${showSidebar ? 'ac-btn-active' : ''}`} onClick={() => setShowSidebar((v) => !v)} title="Acesso Rápido">
             <PanelLeft size={14} />
           </button>
-          <button
-            className={`ac-btn ${favorites.includes(currentTab.path) ? 'ac-btn-active' : ''}`}
-            onClick={() => toggleFavorite(currentTab.path)}
-            title="Fixar pasta atual nos Favoritos"
-          >
+          <button className={`ac-btn ${favorites.includes(currentTab.path) ? 'ac-btn-active' : ''}`} onClick={() => toggleFavorite(currentTab.path)} title="Fixar nos Favoritos">
             <Star size={14} color={favorites.includes(currentTab.path) ? '#fbbf24' : 'currentColor'} />
           </button>
         </div>
 
         <div className="ac-toolbar-group">
-          <button className="ac-btn" onClick={() => setDialog({ kind: 'new-folder', value: '' })}>
-            <FolderPlus size={14} /> <span>Nova Pasta</span>
+          <button className="ac-btn" onClick={() => setDialog({ kind: 'new-folder', value: '' })} title="Nova Pasta" aria-label="Nova Pasta">
+            <FolderPlus size={14} />
           </button>
           <button
             className="ac-btn"
+            aria-label="Renomear"
+            title="Renomear (F2)"
             onClick={() => {
-              if (selectedEntries.length > 1) {
-                setDialog({ kind: 'bulk-rename', entries: selectedEntries, prefix: 'item_' });
-              } else if (primaryEntry) {
-                setDialog({ kind: 'rename', entry: primaryEntry, value: primaryEntry.name });
-              }
+              if (selectedEntries.length > 1) setDialog({ kind: 'bulk-rename', entries: selectedEntries, prefix: 'item_' });
+              else if (primaryEntry) setDialog({ kind: 'rename', entry: primaryEntry, value: primaryEntry.name });
             }}
           >
-            <Edit3 size={14} /> <span>Renomear</span>
+            <Edit3 size={14} />
           </button>
-          <button className="ac-btn" onClick={() => void handleCopyToOtherPane()}>
-            <Copy size={14} /> <span>Copiar</span>
+          <button className="ac-btn" onClick={() => void handleCopyToOtherPane()} title="Copiar (F5)" aria-label="Copiar">
+            <Copy size={14} />
           </button>
-          <button className="ac-btn" onClick={() => void handleMoveToOtherPane()}>
-            <ArrowRightLeft size={14} /> <span>Mover</span>
+          <button className="ac-btn" onClick={() => void handleMoveToOtherPane()} title="Mover (F6)" aria-label="Mover">
+            <ArrowRightLeft size={14} />
           </button>
-          <button className="ac-btn" onClick={() => void handleUndo()} disabled={undoStack.length === 0} title="Desfazer (Ctrl+Z)" style={{ opacity: undoStack.length === 0 ? 0.5 : 1 }}>
+          <button className="ac-btn" onClick={() => void handleArchiveAction()} title="Compactar / Extrair" aria-label="ZIP/Extrair">
+            <Archive size={14} />
+          </button>
+          <button className="ac-btn" onClick={() => selectedEntries.length > 0 && setDialog({ kind: 'delete', entries: selectedEntries })} title="Enviar para Lixeira (Del)" aria-label="Lixeira">
+            <Trash2 size={14} />
+          </button>
+          <button className="ac-btn" onClick={() => void handleUndo()} disabled={undoStack.length === 0} title="Desfazer (Ctrl+Z)" style={{ opacity: undoStack.length === 0 ? 0.45 : 1 }}>
             <Undo2 size={14} />
-          </button>
-          <button className="ac-btn" onClick={() => void handleArchiveAction()}>
-            <Archive size={14} /> <span>ZIP/Extrair</span>
-          </button>
-          <button
-            className="ac-btn"
-            onClick={() => selectedEntries.length > 0 && setDialog({ kind: 'delete', entries: selectedEntries })}
-          >
-            <Trash2 size={14} /> <span>Lixeira</span>
           </button>
           <button className="ac-btn" onClick={() => void openInTerminal(currentTab.path)} title="Abrir Terminal">
             <Terminal size={14} />
           </button>
-          <button className="ac-btn" onClick={() => setShowSearchModal(true)}>
-            <Search size={14} /> <span>Buscar</span>
+          <button className="ac-btn" onClick={() => setShowSearchModal(true)} title="Buscar (Ctrl+P)" aria-label="Buscar">
+            <Search size={14} />
           </button>
-          <button className={`ac-btn ${dualPane ? 'ac-btn-active' : ''}`} onClick={() => setDualPane((v) => !v)}>
-            <Columns2 size={14} /> <span>Painel Duplo</span>
+          <button className="ac-btn" onClick={() => setShowPalette(true)} title="Command Palette (Ctrl+K)" aria-label="Comandos">
+            <Command size={14} />
           </button>
-          <button className={`ac-btn ${showPreview ? 'ac-btn-active' : ''}`} onClick={() => setShowPreview((v) => !v)}>
-            <Eye size={14} /> <span>Preview</span>
+          <button className={`ac-btn ${dualPane ? 'ac-btn-active' : ''}`} onClick={() => setDualPane((v) => !v)} title="Painel Duplo" aria-label="Painel Duplo">
+            <Columns2 size={14} />
           </button>
+          <button className={`ac-btn ${showPreview ? 'ac-btn-active' : ''}`} onClick={() => setShowPreview((v) => !v)} title="Preview" aria-label="Preview">
+            <Eye size={14} />
+          </button>
+
+          <div className="ac-win-controls">
+            <button className="ac-win-btn" onClick={() => windowControl('minimize')} title="Minimizar" aria-label="Minimizar">
+              <Minus size={13} />
+            </button>
+            <button className="ac-win-btn" onClick={() => windowControl('maximize')} title="Maximizar" aria-label="Maximizar">
+              <Square size={11} />
+            </button>
+            <button className="ac-win-btn ac-win-btn-close" onClick={() => windowControl('close')} title="Fechar" aria-label="Fechar">
+              <X size={13} />
+            </button>
+          </div>
         </div>
       </header>
 
@@ -619,81 +702,62 @@ export function App() {
           />
         )}
 
-        <FilePane
-          paneId="left"
-          tabs={panes.left.tabs}
-          activeTabId={panes.left.activeTabId}
-          isActive={activePane === 'left'}
-          editingAddress={editingAddress}
-          onStartEditingAddress={() => {
-            setActivePane('left');
-            setEditingAddress(true);
-          }}
-          onStopEditingAddress={() => setEditingAddress(false)}
-          onActivatePane={() => setActivePane('left')}
-          onSelectTab={(tabId) => setPanes((p) => ({ ...p, left: { ...p.left, activeTabId: tabId } }))}
-          onAddTab={() => addTab('left')}
-          onCloseTab={(tabId) => closeTab('left', tabId)}
-          onNavigate={(tabId, path) => void loadTabPath('left', tabId, path)}
-          onNavigateUp={(tab) => navigateUp('left', tab)}
-          onFilterChange={(tabId, filter) =>
-            setPanes((p) => ({
-              ...p,
-              left: { ...p.left, tabs: p.left.tabs.map((t) => (t.id === tabId ? { ...t, filter } : t)) },
-            }))
-          }
-          onSortChange={(tabId, field) => handleSortChange('left', tabId, field)}
-          onSelectEntry={(tabId, entry, multi, range) => handleSelectEntry('left', tabId, entry, multi, range)}
-          onOpenEntry={(tabId, entry) => {
-            if (entry.isDir) void loadTabPath('left', tabId, entry.path);
-            else void openWithDefaultApp(entry.path);
-          }}
-          onContextMenu={(e, tabId, entry) => {
-            e.preventDefault();
-            setActivePane('left');
-            handleSelectEntry('left', tabId, entry, false, false);
-            setContextMenu({ x: e.clientX, y: e.clientY, entry });
-          }}
-        />
-
-        {dualPane && (
-          <FilePane
-            paneId="right"
-            tabs={panes.right.tabs}
-            activeTabId={panes.right.activeTabId}
-            isActive={activePane === 'right'}
-            editingAddress={editingAddress}
-            onStartEditingAddress={() => {
-              setActivePane('right');
-              setEditingAddress(true);
-            }}
-            onStopEditingAddress={() => setEditingAddress(false)}
-            onActivatePane={() => setActivePane('right')}
-            onSelectTab={(tabId) => setPanes((p) => ({ ...p, right: { ...p.right, activeTabId: tabId } }))}
-            onAddTab={() => addTab('right')}
-            onCloseTab={(tabId) => closeTab('right', tabId)}
-            onNavigate={(tabId, path) => void loadTabPath('right', tabId, path)}
-            onNavigateUp={(tab) => navigateUp('right', tab)}
-            onFilterChange={(tabId, filter) =>
-              setPanes((p) => ({
-                ...p,
-                right: { ...p.right, tabs: p.right.tabs.map((t) => (t.id === tabId ? { ...t, filter } : t)) },
-              }))
-            }
-            onSortChange={(tabId, field) => handleSortChange('right', tabId, field)}
-            onSelectEntry={(tabId, entry, multi, range) => handleSelectEntry('right', tabId, entry, multi, range)}
-            onOpenEntry={(tabId, entry) => {
-              if (entry.isDir) void loadTabPath('right', tabId, entry.path);
-              else void openWithDefaultApp(entry.path);
-            }}
-            onContextMenu={(e, tabId, entry) => {
-              e.preventDefault();
-              setActivePane('right');
-              handleSelectEntry('right', tabId, entry, false, false);
-              setContextMenu({ x: e.clientX, y: e.clientY, entry });
-            }}
-          />
-        )}
+        {(['left', 'right'] as PaneId[]).map((pid) => {
+          if (pid === 'right' && !dualPane) return null;
+          return (
+            <FilePane
+              key={pid}
+              paneId={pid}
+              tabs={panes[pid].tabs}
+              activeTabId={panes[pid].activeTabId}
+              isActive={activePane === pid}
+              editingAddress={editingAddress}
+              onStartEditingAddress={() => {
+                setActivePane(pid);
+                setEditingAddress(true);
+              }}
+              onStopEditingAddress={() => setEditingAddress(false)}
+              onActivatePane={() => setActivePane(pid)}
+              onSelectTab={(tabId) => setPanes((p) => ({ ...p, [pid]: { ...p[pid], activeTabId: tabId } }))}
+              onAddTab={() => addTab(pid)}
+              onCloseTab={(tabId) => closeTab(pid, tabId)}
+              onNavigate={(tabId, path) => void loadTabPath(pid, tabId, path)}
+              onBack={(tab) => navigateHistory(pid, tab, -1)}
+              onForward={(tab) => navigateHistory(pid, tab, 1)}
+              onNavigateUp={(tab) => navigateUp(pid, tab)}
+              onToggleViewMode={(tabId) => toggleViewMode(pid, tabId)}
+              onFilterChange={(tabId, filter) =>
+                setPanes((p) => ({
+                  ...p,
+                  [pid]: { ...p[pid], tabs: p[pid].tabs.map((t) => (t.id === tabId ? { ...t, filter } : t)) },
+                }))
+              }
+              onSortChange={(tabId, field) => handleSortChange(pid, tabId, field)}
+              onSelectEntry={(tabId, entry, multi, range) => handleSelectEntry(pid, tabId, entry, multi, range)}
+              onOpenEntry={(tabId, entry) => {
+                if (entry.isDir) void loadTabPath(pid, tabId, entry.path);
+                else void openWithDefaultApp(entry.path);
+              }}
+              onContextMenu={(e, tabId, entry) => {
+                e.preventDefault();
+                setActivePane(pid);
+                handleSelectEntry(pid, tabId, entry, false, false);
+                setContextMenu({ x: e.clientX, y: e.clientY, entry });
+              }}
+              onDropFromOtherPane={async (sourcePath, targetDir) => {
+                const name = sourcePath.split('\\').filter(Boolean).pop();
+                if (!name) return;
+                try {
+                  await copyItemAsync(sourcePath, joinWinPath(targetDir, name));
+                  notify(`Copiado ${name}`);
+                  await loadTabPath(pid, panes[pid].activeTabId, targetDir, false);
+                } catch (err) {
+                  notify(String(err), true);
+                }
+              }}
+            />
+          );
+        })}
 
         {showPreview && (
           <PreviewPanel
@@ -708,6 +772,8 @@ export function App() {
       <footer className="ac-footer">
         <span>
           {currentTab.entries.length} itens · {selectedEntries.length} selecionado(s)
+          {selectedTotalBytes > 0 ? ` (${formatBytes(selectedTotalBytes)})` : ''}
+          {diskSpace ? ` · Livre: ${formatBytes(diskSpace.freeBytes)}` : ''}
         </span>
         {transfer && (
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -761,10 +827,7 @@ export function App() {
           >
             Copiar Caminho
           </button>
-          <button
-            className="ac-context-item"
-            onClick={() => setDialog({ kind: 'rename', entry: contextMenu.entry, value: contextMenu.entry.name })}
-          >
+          <button className="ac-context-item" onClick={() => setDialog({ kind: 'rename', entry: contextMenu.entry, value: contextMenu.entry.name })}>
             Renomear (F2)
           </button>
           <button className="ac-context-item" onClick={() => void handleCopyToOtherPane()}>
@@ -776,11 +839,7 @@ export function App() {
           <button className="ac-context-item" onClick={() => void handleArchiveAction()}>
             Compactar / Extrair
           </button>
-          <button
-            className="ac-context-item"
-            style={{ color: '#fca5a5' }}
-            onClick={() => setDialog({ kind: 'delete', entries: [contextMenu.entry] })}
-          >
+          <button className="ac-context-item" style={{ color: '#fca5a5' }} onClick={() => setDialog({ kind: 'delete', entries: [contextMenu.entry] })}>
             Enviar para Lixeira (Del)
           </button>
         </div>
@@ -881,6 +940,8 @@ export function App() {
           </div>
         </div>
       )}
+
+      {showPalette && <CommandPalette commands={paletteCommands} onClose={() => setShowPalette(false)} />}
 
       {toast && <div className={`ac-toast ${toast.isError ? 'ac-toast-error' : ''}`}>{toast.message}</div>}
     </div>
