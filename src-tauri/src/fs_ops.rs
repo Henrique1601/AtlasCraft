@@ -1,0 +1,186 @@
+use serde::Serialize;
+use std::fs;
+use std::io::Read;
+use std::path::Path;
+use std::time::UNIX_EPOCH;
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FsEntry {
+    pub name: String,
+    pub path: String,
+    pub is_dir: bool,
+    pub size: u64,
+    pub modified_ms: u128,
+    pub extension: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct DriveInfo {
+    pub name: String,
+    pub path: String,
+}
+
+#[tauri::command]
+pub fn list_drives() -> Vec<DriveInfo> {
+    let mut drives = Vec::new();
+    for letter in b'A'..=b'Z' {
+        let drive_path = format!("{}:\\", letter as char);
+        if Path::new(&drive_path).exists() {
+            drives.push(DriveInfo {
+                name: format!("({}:)", letter as char),
+                path: drive_path,
+            });
+        }
+    }
+    drives
+}
+
+#[tauri::command]
+pub fn list_directory(path: String) -> Result<Vec<FsEntry>, String> {
+    let dir_entries = fs::read_dir(&path).map_err(|e| format!("Falha ao ler '{}': {}", path, e))?;
+    let mut entries = Vec::new();
+
+    for entry in dir_entries.flatten() {
+        let entry_path = entry.path();
+        let metadata = match entry.metadata() {
+            Ok(m) => m,
+            Err(_) => continue,
+        };
+        let modified_ms = metadata
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map(|d| d.as_millis())
+            .unwrap_or(0);
+
+        let is_dir = metadata.is_dir();
+        let extension = if is_dir {
+            String::new()
+        } else {
+            entry_path
+                .extension()
+                .and_then(|s| s.to_str())
+                .unwrap_or("")
+                .to_lowercase()
+        };
+
+        entries.push(FsEntry {
+            name: entry.file_name().to_string_lossy().to_string(),
+            path: entry_path.to_string_lossy().to_string(),
+            is_dir,
+            size: if is_dir { 0 } else { metadata.len() },
+            modified_ms,
+            extension,
+        });
+    }
+
+    entries.sort_by(|a, b| match (a.is_dir, b.is_dir) {
+        (true, false) => std::cmp::Ordering::Less,
+        (false, true) => std::cmp::Ordering::Greater,
+        _ => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
+    });
+
+    Ok(entries)
+}
+
+#[tauri::command]
+pub fn read_text_preview(path: String, max_bytes: usize) -> Result<String, String> {
+    let file = fs::File::open(&path).map_err(|e| format!("Erro ao abrir '{}': {}", path, e))?;
+    let mut buffer = Vec::new();
+    file.take(max_bytes as u64)
+        .read_to_end(&mut buffer)
+        .map_err(|e| format!("Erro ao ler '{}': {}", path, e))?;
+    Ok(String::from_utf8_lossy(&buffer).to_string())
+}
+
+#[tauri::command]
+pub fn create_directory(path: String) -> Result<(), String> {
+    fs::create_dir_all(&path).map_err(|e| format!("Erro ao criar '{}': {}", path, e))
+}
+
+#[tauri::command]
+pub fn rename_item(from: String, to: String) -> Result<(), String> {
+    fs::rename(&from, &to).map_err(|e| format!("Erro ao renomear '{}' para '{}': {}", from, to, e))
+}
+
+#[tauri::command]
+pub fn copy_item(from: String, to: String) -> Result<(), String> {
+    let src = Path::new(&from);
+    if src.is_file() {
+        fs::copy(src, &to).map_err(|e| format!("Erro ao copiar '{}': {}", from, e))?;
+        return Ok(());
+    }
+    if src.is_dir() {
+        fs::create_dir_all(&to).map_err(|e| e.to_string())?;
+        for entry in walkdir::WalkDir::new(src).into_iter().flatten() {
+            let rel = entry.path().strip_prefix(src).map_err(|e| e.to_string())?;
+            let target = Path::new(&to).join(rel);
+            if entry.file_type().is_dir() {
+                fs::create_dir_all(&target).map_err(|e| e.to_string())?;
+            } else {
+                if let Some(p) = target.parent() {
+                    fs::create_dir_all(p).map_err(|e| e.to_string())?;
+                }
+                fs::copy(entry.path(), &target).map_err(|e| e.to_string())?;
+            }
+        }
+        return Ok(());
+    }
+    Err(format!("Caminho não encontrado: {}", from))
+}
+
+#[tauri::command]
+pub fn delete_item(path: String) -> Result<(), String> {
+    let p = Path::new(&path);
+    if p.is_dir() {
+        fs::remove_dir_all(p).map_err(|e| format!("Erro ao remover pasta '{}': {}", path, e))
+    } else {
+        fs::remove_file(p).map_err(|e| format!("Erro ao remover arquivo '{}': {}", path, e))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn list_directory_returns_sorted_entries() {
+        let temp_dir = std::env::temp_dir().join("atlascraft_test_dir");
+        let _ = fs::remove_dir_all(&temp_dir);
+        fs::create_dir_all(temp_dir.join("sub_folder")).unwrap();
+        fs::write(temp_dir.join("alpha.txt"), b"hello").unwrap();
+
+        let entries = list_directory(temp_dir.to_string_lossy().to_string()).unwrap();
+        assert_eq!(entries.len(), 2);
+        assert!(entries[0].is_dir);
+        assert_eq!(entries[0].name, "sub_folder");
+        assert_eq!(entries[1].name, "alpha.txt");
+
+        let _ = fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn copy_rename_and_delete_file_works() {
+        let temp_dir = std::env::temp_dir().join("atlascraft_ops_test");
+        let _ = fs::remove_dir_all(&temp_dir);
+        fs::create_dir_all(&temp_dir).unwrap();
+
+        let a = temp_dir.join("a.txt");
+        let b = temp_dir.join("b.txt");
+        let c = temp_dir.join("c.txt");
+        fs::write(&a, b"data").unwrap();
+
+        copy_item(a.to_string_lossy().to_string(), b.to_string_lossy().to_string()).unwrap();
+        assert!(b.exists());
+
+        rename_item(b.to_string_lossy().to_string(), c.to_string_lossy().to_string()).unwrap();
+        assert!(!b.exists());
+        assert!(c.exists());
+
+        delete_item(c.to_string_lossy().to_string()).unwrap();
+        assert!(!c.exists());
+
+        let _ = fs::remove_dir_all(&temp_dir);
+    }
+}

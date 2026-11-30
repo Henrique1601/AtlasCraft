@@ -1,0 +1,113 @@
+import { invoke } from '@tauri-apps/api/core';
+import type { DriveInfo, FsEntry, RcloneItem, SearchHit } from '../types/fs';
+
+const isTauriRuntime = (): boolean =>
+  typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+
+const MOCK_ENTRIES: Record<string, FsEntry[]> = {
+  'C:\\': [
+    { name: 'Program Files', path: 'C:\\Program Files', isDir: true, size: 0, modifiedMs: Date.now() - 86400000, extension: '' },
+    { name: 'Users', path: 'C:\\Users', isDir: true, size: 0, modifiedMs: Date.now() - 3600000, extension: '' },
+    { name: 'Windows', path: 'C:\\Windows', isDir: true, size: 0, modifiedMs: Date.now() - 172800000, extension: '' },
+    { name: 'README.txt', path: 'C:\\README.txt', isDir: false, size: 2048, modifiedMs: Date.now() - 600000, extension: 'txt' },
+  ],
+  'C:\\Users': [
+    { name: 'Documents', path: 'C:\\Users\\Documents', isDir: true, size: 0, modifiedMs: Date.now() - 120000, extension: '' },
+    { name: 'Downloads', path: 'C:\\Users\\Downloads', isDir: true, size: 0, modifiedMs: Date.now() - 300000, extension: '' },
+    { name: 'notes.md', path: 'C:\\Users\\notes.md', isDir: false, size: 1024, modifiedMs: Date.now() - 50000, extension: 'md' },
+  ],
+};
+
+export async function listDrives(): Promise<DriveInfo[]> {
+  if (!isTauriRuntime()) {
+    return [
+      { name: 'Local Disk (C:)', path: 'C:\\' },
+      { name: 'Data (D:)', path: 'D:\\' },
+    ];
+  }
+  return invoke<DriveInfo[]>('list_drives');
+}
+
+export async function listDirectory(path: string): Promise<FsEntry[]> {
+  if (!isTauriRuntime()) {
+    return MOCK_ENTRIES[path] ?? MOCK_ENTRIES['C:\\'];
+  }
+  return invoke<FsEntry[]>('list_directory', { path });
+}
+
+export async function readTextPreview(path: string, maxBytes = 16384): Promise<string> {
+  if (!isTauriRuntime()) {
+    return `Preview indisponível no modo navegador para: ${path}`;
+  }
+  return invoke<string>('read_text_preview', { path, maxBytes });
+}
+
+export async function createDirectory(path: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke('create_directory', { path });
+}
+
+export async function copyItem(from: string, to: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke('copy_item', { from, to });
+}
+
+export async function renameItem(from: string, to: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke('rename_item', { from, to });
+}
+
+export async function deleteItem(path: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke('delete_item', { path });
+}
+
+export async function indexDirectory(root: string): Promise<number> {
+  if (!isTauriRuntime()) return 4;
+  return invoke<number>('index_directory', { root });
+}
+
+export async function searchIndexed(query: string): Promise<SearchHit[]> {
+  if (!isTauriRuntime()) {
+    const all = Object.values(MOCK_ENTRIES).flat();
+    return all
+      .filter((e) => e.name.toLowerCase().includes(query.toLowerCase()))
+      .map((e) => ({ name: e.name, path: e.path, isDir: e.isDir }));
+  }
+  return invoke<SearchHit[]>('search_indexed', { query });
+}
+
+export async function compressToZip(sourcePath: string, destZip: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke('compress_to_zip', { sourcePath, destZip });
+}
+
+export async function extractArchive(archivePath: string, destDir: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke('extract_archive', { archivePath, destDir });
+}
+
+export async function listCloudRemotes(): Promise<string[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<string[]>('list_cloud_remotes');
+}
+
+export async function listCloudPath(remotePath: string): Promise<RcloneItem[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<RcloneItem[]>('list_cloud_path', { remotePath });
+}
+
+export async function openInTerminal(path: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke('open_in_terminal', { path });
+}
+
+export async function openWithDefaultApp(path: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke('open_with_default_app', { path });
+}
+
+export async function registerWinEAutostart(enabled: boolean): Promise<string> {
+  if (!isTauriRuntime()) return 'Disponível apenas no app desktop';
+  return invoke<string>('register_win_e_autostart', { enabled });
+}
